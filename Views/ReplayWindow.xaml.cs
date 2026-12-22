@@ -104,7 +104,7 @@ namespace Openmiks.Views
 
         private void Speed_Click(object sender, RoutedEventArgs e)
         {
-            if (sender is Button btn && double.TryParse(btn.Tag?.ToString(), out double s))
+            if (sender is Button btn && double.TryParse(btn.Tag?.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double s))
             {
                 _replay.SetSpeed(s, "A");
             }
@@ -112,7 +112,7 @@ namespace Openmiks.Views
 
         private void Jog_Click(object sender, RoutedEventArgs e)
         {
-            if (sender is Button btn && double.TryParse(btn.Tag?.ToString(), out double delta))
+            if (sender is Button btn && double.TryParse(btn.Tag?.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double delta))
             {
                 _replay.Jog(delta, "A");
             }

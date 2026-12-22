@@ -1,0 +1,237 @@
+<Window x:Class="Openmiks.Views.InputAdvancedWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Input - Colour, Layers, Audio, Media"
+        Icon="pack://application:,,,/Assets/openmiks_icon.png"
+        Height="600" Width="760" MinHeight="460" MinWidth="640"
+        WindowStartupLocation="CenterOwner"
+        Background="#14151B" Foreground="#F3F4F6">
+
+    <Window.Resources>
+        <Style x:Key="Label" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#AAB2C0"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="Val" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#00E676"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontFamily" Value="Consolas"/>
+            <Setter Property="HorizontalAlignment" Value="Right"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style TargetType="Slider">
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="8,0"/>
+            <Setter Property="IsMoveToPointEnabled" Value="True"/>
+        </Style>
+        <Style TargetType="CheckBox">
+            <Setter Property="Foreground" Value="#F3F4F6"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="0,0,14,0"/>
+        </Style>
+        <Style TargetType="TextBox">
+            <Setter Property="Background" Value="#161618"/>
+            <Setter Property="Foreground" Value="#FFFFFF"/>
+            <Setter Property="BorderBrush" Value="#38383E"/>
+            <Setter Property="Padding" Value="4,2"/>
+        </Style>
+        <Style x:Key="Btn" TargetType="Button">
+            <Setter Property="Background" Value="#23252D"/>
+            <Setter Property="Foreground" Value="#F3F4F6"/>
+            <Setter Property="BorderBrush" Value="#3A3D48"/>
+            <Setter Property="Padding" Value="10,4"/>
+            <Setter Property="Margin" Value="0,0,6,0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style x:Key="Section" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#60A5FA"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Margin" Value="0,12,0,6"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <TabControl Background="#16181E" BorderBrush="#2A2D36">
+            <!-- COLOUR CORRECTION -->
+            <TabItem Header="Colour">
+                <StackPanel Margin="14">
+                    <TextBlock Style="{StaticResource Section}" Margin="0,0,0,8" Text="Colour correction (live)"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="90"/><ColumnDefinition Width="*"/><ColumnDefinition Width="56"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="32"/><RowDefinition Height="32"/><RowDefinition Height="32"/><RowDefinition Height="32"/><RowDefinition Height="32"/>
+                        </Grid.RowDefinitions>
+                        <TextBlock Style="{StaticResource Label}" Text="Brightness"/>
+                        <Slider Grid.Column="1" Minimum="-1" Maximum="1" Value="{Binding CcBrightness}"/>
+                        <TextBlock Grid.Column="2" Style="{StaticResource Val}" Text="{Binding CcBrightness, StringFormat=0.00}"/>
+
+                        <TextBlock Grid.Row="1" Style="{StaticResource Label}" Text="Contrast"/>
+                        <Slider Grid.Row="1" Grid.Column="1" Minimum="0" Maximum="2" Value="{Binding CcContrast}"/>
+                        <TextBlock Grid.Row="1" Grid.Column="2" Style="{StaticResource Val}" Text="{Binding CcContrast, StringFormat=0.00}"/>
+
+                        <TextBlock Grid.Row="2" Style="{StaticResource Label}" Text="Saturation"/>
+                        <Slider Grid.Row="2" Grid.Column="1" Minimum="0" Maximum="2" Value="{Binding CcSaturation}"/>
+                        <TextBlock Grid.Row="2" Grid.Column="2" Style="{StaticResource Val}" Text="{Binding CcSaturation, StringFormat=0.00}"/>
+
+                        <TextBlock Grid.Row="3" Style="{StaticResource Label}" Text="Hue"/>
+                        <Slider Grid.Row="3" Grid.Column="1" Minimum="-180" Maximum="180" Value="{Binding CcHue}"/>
+                        <TextBlock Grid.Row="3" Grid.Column="2" Style="{StaticResource Val}" Text="{Binding CcHue, StringFormat={}{0:0}°}"/>
+
+                        <TextBlock Grid.Row="4" Style="{StaticResource Label}" Text="Gamma"/>
+                        <Slider Grid.Row="4" Grid.Column="1" Minimum="0.1" Maximum="3" Value="{Binding CcGamma}"/>
+                        <TextBlock Grid.Row="4" Grid.Column="2" Style="{StaticResource Val}" Text="{Binding CcGamma, StringFormat=0.00}"/>
+                    </Grid>
+                    <Button Content="Reset colour" Click="ResetColour_Click" Style="{StaticResource Btn}" HorizontalAlignment="Left" Margin="0,10,0,0"/>
+                </StackPanel>
+            </TabItem>
+
+            <!-- LAYERS -->
+            <TabItem Header="Layers">
+                <DockPanel Margin="10">
+                    <TextBlock DockPanel.Dock="Top" Foreground="#94A3B8" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8"
+                               Text="Up to 10 inputs drawn on top of this one (vMix MultiView). Position is a fraction of the frame: X, Y from the top-left; W, H as width and height."/>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <ItemsControl x:Name="LayerList">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,0,0,6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="26"/><ColumnDefinition Width="*"/><ColumnDefinition Width="46"/>
+                                            <ColumnDefinition Width="120"/><ColumnDefinition Width="52"/><ColumnDefinition Width="52"/>
+                                            <ColumnDefinition Width="52"/><ColumnDefinition Width="52"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Style="{StaticResource Label}" Text="{Binding Index}" FontWeight="Bold"/>
+                                        <ComboBox Grid.Column="1" Margin="0,0,6,0" DisplayMemberPath="Label" SelectedValuePath="Key"
+                                                  ItemsSource="{Binding LayerChoices, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                  SelectedValue="{Binding InputKey}"/>
+                                        <CheckBox Grid.Column="2" Content="On" IsChecked="{Binding IsOn}"/>
+                                        <ComboBox Grid.Column="3" Margin="0,0,6,0" Tag="{Binding}" SelectionChanged="LayerPreset_Changed"
+                                                  ItemsSource="{Binding LayerPresets, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                  ToolTip="Position preset"/>
+                                        <TextBox Grid.Column="4" Margin="0,0,4,0" Text="{Binding X, StringFormat=0.00, UpdateSourceTrigger=LostFocus}" ToolTip="X"/>
+                                        <TextBox Grid.Column="5" Margin="0,0,4,0" Text="{Binding Y, StringFormat=0.00, UpdateSourceTrigger=LostFocus}" ToolTip="Y"/>
+                                        <TextBox Grid.Column="6" Margin="0,0,4,0" Text="{Binding Width, StringFormat=0.00, UpdateSourceTrigger=LostFocus}" ToolTip="W"/>
+                                        <TextBox Grid.Column="7" Text="{Binding Height, StringFormat=0.00, UpdateSourceTrigger=LostFocus}" ToolTip="H"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </DockPanel>
+            </TabItem>
+
+            <!-- AUDIO -->
+            <TabItem Header="Audio">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="14">
+                        <TextBlock Style="{StaticResource Section}" Margin="0,0,0,6" Text="Routing"/>
+                        <WrapPanel x:Name="BusPanel"/>
+                        <CheckBox Margin="0,8,0,0" IsChecked="{Binding AudioFollowsVideo}"
+                                  Content="Audio Auto: only heard while this input is on air (Program or overlay)"/>
+
+                        <TextBlock Style="{StaticResource Section}" Text="Gain and delay"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="110"/><ColumnDefinition Width="*"/><ColumnDefinition Width="70"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions><RowDefinition Height="30"/><RowDefinition Height="30"/></Grid.RowDefinitions>
+                            <TextBlock Style="{StaticResource Label}" Text="Gain"/>
+                            <Slider Grid.Column="1" Minimum="0" Maximum="24" Value="{Binding GainDb}"/>
+                            <TextBlock Grid.Column="2" Style="{StaticResource Val}" Text="{Binding GainDb, StringFormat={}+{0:0.0} dB}"/>
+                            <TextBlock Grid.Row="1" Style="{StaticResource Label}" Text="Delay"/>
+                            <Slider Grid.Row="1" Grid.Column="1" Minimum="0" Maximum="1000" Value="{Binding AudioDelayMs}"/>
+                            <TextBlock Grid.Row="1" Grid.Column="2" Style="{StaticResource Val}" Text="{Binding AudioDelayMs, StringFormat={}{0:0} ms}"/>
+                        </Grid>
+
+                        <CheckBox Margin="0,12,0,4" FontWeight="Bold" Content="EQ (120 Hz / 1 kHz / 8 kHz)" IsChecked="{Binding EqEnabled}"/>
+                        <Grid IsEnabled="{Binding EqEnabled}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="110"/><ColumnDefinition Width="*"/><ColumnDefinition Width="70"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions><RowDefinition Height="30"/><RowDefinition Height="30"/><RowDefinition Height="30"/></Grid.RowDefinitions>
+                            <TextBlock Style="{StaticResource Label}" Text="Low"/>
+                            <Slider Grid.Column="1" Minimum="-12" Maximum="12" Value="{Binding EqLowDb}"/>
+                            <TextBlock Grid.Column="2" Style="{StaticResource Val}" Text="{Binding EqLowDb, StringFormat={}{0:0.0} dB}"/>
+                            <TextBlock Grid.Row="1" Style="{StaticResource Label}" Text="Mid"/>
+                            <Slider Grid.Row="1" Grid.Column="1" Minimum="-12" Maximum="12" Value="{Binding EqMidDb}"/>
+                            <TextBlock Grid.Row="1" Grid.Column="2" Style="{StaticResource Val}" Text="{Binding EqMidDb, StringFormat={}{0:0.0} dB}"/>
+                            <TextBlock Grid.Row="2" Style="{StaticResource Label}" Text="High"/>
+                            <Slider Grid.Row="2" Grid.Column="1" Minimum="-12" Maximum="12" Value="{Binding EqHighDb}"/>
+                            <TextBlock Grid.Row="2" Grid.Column="2" Style="{StaticResource Val}" Text="{Binding EqHighDb, StringFormat={}{0:0.0} dB}"/>
+                        </Grid>
+
+                        <CheckBox Margin="0,12,0,4" FontWeight="Bold" Content="Noise gate" IsChecked="{Binding GateEnabled}"/>
+                        <Grid IsEnabled="{Binding GateEnabled}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="110"/><ColumnDefinition Width="*"/><ColumnDefinition Width="70"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource Label}" Text="Threshold"/>
+                            <Slider Grid.Column="1" Minimum="-80" Maximum="0" Value="{Binding GateThresholdDb}"/>
+                            <TextBlock Grid.Column="2" Style="{StaticResource Val}" Text="{Binding GateThresholdDb, StringFormat={}{0:0} dB}"/>
+                        </Grid>
+
+                        <CheckBox Margin="0,12,0,4" FontWeight="Bold" Content="Compressor" IsChecked="{Binding CompressorEnabled}"/>
+                        <Grid IsEnabled="{Binding CompressorEnabled}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="110"/><ColumnDefinition Width="*"/><ColumnDefinition Width="70"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions><RowDefinition Height="30"/><RowDefinition Height="30"/></Grid.RowDefinitions>
+                            <TextBlock Style="{StaticResource Label}" Text="Threshold"/>
+                            <Slider Grid.Column="1" Minimum="-60" Maximum="0" Value="{Binding CompThresholdDb}"/>
+                            <TextBlock Grid.Column="2" Style="{StaticResource Val}" Text="{Binding CompThresholdDb, StringFormat={}{0:0} dB}"/>
+                            <TextBlock Grid.Row="1" Style="{StaticResource Label}" Text="Ratio"/>
+                            <Slider Grid.Row="1" Grid.Column="1" Minimum="1" Maximum="20" Value="{Binding CompRatio}"/>
+                            <TextBlock Grid.Row="1" Grid.Column="2" Style="{StaticResource Val}" Text="{Binding CompRatio, StringFormat={}{0:0.0}:1}"/>
+                        </Grid>
+
+                        <TextBlock Margin="0,12,0,0" Foreground="#94A3B8" FontSize="11" TextWrapping="Wrap"
+                                   Text="EQ, gate, compressor and delay process audio-device inputs (mics, interfaces) in the stream/record mix. Video and audio-file inputs use volume, gain (up to 100%), routing and Audio Auto."/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- MEDIA / CLOCK -->
+            <TabItem Header="Media &amp; Clock">
+                <StackPanel Margin="14">
+                    <TextBlock Style="{StaticResource Section}" Margin="0,0,0,6" Text="Mark In / Out (video and audio files)"/>
+                    <TextBlock x:Name="MarksText" Foreground="#E5E7EB" FontFamily="Consolas" Margin="0,0,0,8"/>
+                    <WrapPanel>
+                        <Button Content="Mark In" Click="MarkIn_Click" Style="{StaticResource Btn}"/>
+                        <Button Content="Mark Out" Click="MarkOut_Click" Style="{StaticResource Btn}"/>
+                        <Button Content="Clear marks" Click="MarkReset_Click" Style="{StaticResource Btn}"/>
+                        <Button Content="Restart" Click="Restart_Click" Style="{StaticResource Btn}"/>
+                    </WrapPanel>
+
+                    <TextBlock Style="{StaticResource Section}" Text="Clock input"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="110"/><ColumnDefinition Width="180"/><ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions><RowDefinition Height="32"/><RowDefinition Height="32"/></Grid.RowDefinitions>
+                        <TextBlock Style="{StaticResource Label}" Text="Mode"/>
+                        <ComboBox x:Name="ClockModeCombo" Grid.Column="1" SelectionChanged="ClockMode_Changed"/>
+                        <TextBlock Grid.Row="1" Style="{StaticResource Label}" Text="Countdown"/>
+                        <TextBox x:Name="CountdownBox" Grid.Row="1" Grid.Column="1" VerticalAlignment="Center" LostFocus="Countdown_LostFocus" ToolTip="hh:mm:ss"/>
+                    </Grid>
+                    <WrapPanel Margin="0,8,0,0">
+                        <Button Content="Start" Click="TimerStart_Click" Style="{StaticResource Btn}"/>
+                        <Button Content="Pause" Click="TimerPause_Click" Style="{StaticResource Btn}"/>
+                        <Button Content="Stop / Reset" Click="TimerStop_Click" Style="{StaticResource Btn}"/>
+                    </WrapPanel>
+                    <TextBlock x:Name="ClockPreviewText" Foreground="#00FF88" FontFamily="Consolas" FontSize="26" FontWeight="Bold" Margin="0,10,0,0"/>
+                </StackPanel>
+            </TabItem>
+        </TabControl>
+
+        <Button Grid.Row="1" Content="Close" IsCancel="True" Click="Close_Click" Style="{StaticResource Btn}" HorizontalAlignment="Right" Margin="0,10,0,0" Width="90"/>
+    </Grid>
+</Window>

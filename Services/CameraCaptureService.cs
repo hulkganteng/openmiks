@@ -68,15 +68,12 @@ namespace Openmiks.Services
                     CreateNoWindow = true
                 };
                 var proc = Process.Start(psi);
+                ChildProcessJob.Add(proc);
                 if (proc == null) { LastError = "Process start failed."; return false; }
 
                 _bitmap = new WriteableBitmap(width, height, 96, 96, PixelFormats.Bgr24, null);
                 _frame = new byte[width * height * 3];
-                proc.ErrorDataReceived += (_, e) =>
-                {
-                    if (!string.IsNullOrWhiteSpace(e.Data)) LastError = e.Data!;
-                };
-                proc.BeginErrorReadLine();
+                ProcessStderr.Pump(proc, line => { if (!string.IsNullOrWhiteSpace(line)) LastError = line; }, "dshow");
 
                 if (proc.WaitForExit(1500) && proc.ExitCode != 0)
                 {
@@ -122,6 +119,30 @@ namespace Openmiks.Services
             }
         }
 
+        // Latest camera frame expanded from BGR24 to BGRA for MultiCorder; false until the
+        // first frame arrives. Read off the UI thread, straight from the capture buffer.
+        public bool TryCopyFrame(ref byte[] bgra, out int width, out int height)
+        {
+            width = Width;
+            height = Height;
+            var src = _frame;
+            if (src == null || Interlocked.Read(ref FrameCount) == 0) return false;
+            int pixels = width * height;
+            if (src.Length < pixels * 3) return false;
+            if (bgra.Length != pixels * 4) bgra = new byte[pixels * 4];
+            for (int p = 0, s = 0, d = 0; p < pixels; p++, s += 3, d += 4)
+            {
+                bgra[d] = src[s];
+                bgra[d + 1] = src[s + 1];
+                bgra[d + 2] = src[s + 2];
+                bgra[d + 3] = 255;
+            }
+            return true;
+        }
+
+        public Func<bool>? NeedsFullRate { get; set; }
+        private long _lastBlitTicks;
+
         // Coalesced UI push: drop frames instead of queueing them so the switcher stays live.
         private void Push()
         {
@@ -133,10 +154,13 @@ namespace Openmiks.Services
 
             try
             {
-                bmp.Dispatcher.BeginInvoke(() =>
+                // Input priority so camera frames never queue ahead of clicks; thumbnails-only
+                // cameras update at FfmpegVideoPlayer.ThumbnailFps.
+                bmp.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () =>
                 {
                     try
                     {
+                        if (!FfmpegVideoPlayer.ThumbnailBlitDue(ref _lastBlitTicks, NeedsFullRate)) return;
                         bmp.Lock();
                         bmp.WritePixels(new System.Windows.Int32Rect(0, 0, Width, Height), buf, Width * 3, 0);
                         bmp.Unlock();

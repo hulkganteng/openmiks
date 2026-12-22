@@ -15,8 +15,15 @@
     <Page Remove="Titles\**\*.xaml" />
     <None Include="Titles\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="VirtualSets\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <Resource Include="Effects\ColourCorrection.ps">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Resource>
     <Resource Include="Effects\ChromaKey.ps">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Resource>
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="NAudio" Version="2.2.1" />
   </ItemGroup>
 </Project>

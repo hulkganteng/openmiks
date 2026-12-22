@@ -44,6 +44,21 @@ namespace Openmiks.Effects
         {
             try
             {
+                // Prefer embedded pack URI (always packaged via <Resource Include="Effects\ChromaKey.ps" />)
+                var packUri = new Uri("pack://application:,,,/Openmiks;component/Effects/ChromaKey.ps", UriKind.Absolute);
+                if (Application.GetResourceStream(packUri) != null)
+                {
+                    _pixelShader.UriSource = packUri;
+                    return;
+                }
+            }
+            catch
+            {
+                // Fall through to disk paths
+            }
+
+            try
+            {
                 string psPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Effects", "ChromaKey.ps");
                 if (File.Exists(psPath))
                 {
@@ -51,7 +66,6 @@ namespace Openmiks.Effects
                 }
                 else
                 {
-                    // Fallback to project relative location if running in dev
                     string devPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", "..", "Effects", "ChromaKey.ps");
                     if (File.Exists(devPath))
                     {

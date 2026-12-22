@@ -52,14 +52,28 @@
             <!-- Chroma Key Settings Panel -->
             <Border Background="#161618" BorderBrush="#3B82F6" BorderThickness="1" CornerRadius="4" Padding="8" Margin="0,0,0,12">
                 <StackPanel>
-                    <CheckBox x:Name="ChromaKeyCheck" Content="Enable GPU Chroma Keying" FontWeight="Bold" Foreground="#60A5FA" Margin="0,0,0,6"/>
+                    <CheckBox x:Name="ChromaKeyCheck" Content="Enable GPU Chroma Keying" FontWeight="Bold" Foreground="#60A5FA" Margin="0,0,0,6"
+                              Checked="ChromaLive_Changed" Unchecked="ChromaLive_Changed"/>
+                    <Grid Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="Key Color:" Foreground="#AAA" FontSize="10" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <ComboBox x:Name="ChromaColorCombo" Grid.Column="1" Background="#222226" Foreground="#FFF" BorderBrush="#3A3A40" SelectionChanged="ChromaLive_Changed">
+                            <ComboBoxItem Content="Green Screen (#00FF00)"/>
+                            <ComboBoxItem Content="Blue Screen (#0000FF)"/>
+                            <ComboBoxItem Content="Cyan Screen (#00FFFF)"/>
+                            <ComboBoxItem Content="Magenta Screen (#FF00FF)"/>
+                        </ComboBox>
+                    </Grid>
                     <Grid Margin="0,0,0,4">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
                         <TextBlock Text="Similarity:" Foreground="#AAA" FontSize="10" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                        <Slider x:Name="SimilaritySlider" Grid.Column="1" Minimum="0.05" Maximum="0.9" Value="0.38"/>
+                        <Slider x:Name="SimilaritySlider" Grid.Column="1" Minimum="0.05" Maximum="0.9" Value="0.38" ValueChanged="ChromaLive_Changed"/>
                     </Grid>
                     <Grid Margin="0,0,0,4">
                         <Grid.ColumnDefinitions>
@@ -67,7 +81,7 @@
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
                         <TextBlock Text="Smoothness:" Foreground="#AAA" FontSize="10" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                        <Slider x:Name="SmoothnessSlider" Grid.Column="1" Minimum="0.01" Maximum="0.5" Value="0.10"/>
+                        <Slider x:Name="SmoothnessSlider" Grid.Column="1" Minimum="0.01" Maximum="0.5" Value="0.10" ValueChanged="ChromaLive_Changed"/>
                     </Grid>
                     <Grid>
                         <Grid.ColumnDefinitions>
@@ -75,7 +89,7 @@
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
                         <TextBlock Text="Spill Suppr:" Foreground="#AAA" FontSize="10" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                        <Slider x:Name="SpillSlider" Grid.Column="1" Minimum="0.0" Maximum="1.0" Value="0.80"/>
+                        <Slider x:Name="SpillSlider" Grid.Column="1" Minimum="0.0" Maximum="1.0" Value="0.80" ValueChanged="ChromaLive_Changed"/>
                     </Grid>
                 </StackPanel>
             </Border>
@@ -102,6 +116,10 @@
                     </Button>
                 </StackPanel>
             </Border>
+
+            <Button Click="OpenAdvanced_Click" Background="#1E3A8A" BorderBrush="#3B82F6" BorderThickness="1" Foreground="#DBEAFE"
+                    FontWeight="Bold" FontSize="11" Padding="10,6" Margin="0,0,0,12" Cursor="Hand" HorizontalAlignment="Stretch"
+                    Content="Colour, Layers, Audio, Media &amp; Clock..."/>
 
             <!-- Title fields if Title Input -->
             <StackPanel x:Name="TitleFieldsPanel" Visibility="Collapsed">

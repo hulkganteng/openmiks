@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -14,6 +14,7 @@ namespace Openmiks
     public partial class MainWindow : Window
     {
         private readonly ProductionEngine _engine;
+        private readonly ControlSurfaceInput _surfaces;
         private WebServerService _webServer;
         private TcpServerService _tcpServer;
         private bool _isFullscreen = false;
@@ -24,31 +25,50 @@ namespace Openmiks
         // Feeds the encoders from the rendered program canvas instead of the desktop, so
         // recording/streaming capture the actual mix (including overlays and FTB).
         private readonly ProgramFrameSource _programFrames;
-        private readonly System.Windows.Threading.DispatcherTimer _programGrabTimer;
+        private readonly Stopwatch _grabClock = Stopwatch.StartNew();
+        private readonly System.Windows.Threading.DispatcherTimer _grabBackupTimer;
+        private double _nextGrabMs;
+        public double LastGrabMs { get; private set; }
+        private bool _idleGrabRequested;
+        public long GrabCount { get; private set; }
+        public double MaxGrabMs { get; private set; }
+        public bool MaxGrabWasDirect { get; private set; }
+        internal ProductionEngine Engine => _engine;
+
+        // For the --perf probe: the pieces of the Program composition, to time each grab.
+        internal IEnumerable<(string, FrameworkElement)> GrabParts() => new (string, FrameworkElement)[]
+        {
+            ("ProgramContent", ProgramContent), ("ProgramDisplay", ProgramDisplay),
+            ("ProgramDisplay.VideoRoot", ProgramDisplay.VideoRoot), ("ProgramDisplay.FfmpegVideoImage", ProgramDisplay.FfmpegVideoImage),
+            ("TransitionTargetDisplay", TransitionTargetDisplay),
+        };
 
         internal sealed class ProgramFrameSource : IFrameSource
         {
             private readonly Func<(byte[]? Buffer, int Width, int Height)> _grab;
-            private byte[] _lastBuffer = Array.Empty<byte>();
-            private int _lastWidth;
-            private int _lastHeight;
+            // Front is what encoders read; the UI thread fills Back and swaps, so an encoder
+            // copying a frame never sees it half-overwritten by the next one.
+            private byte[] _front = Array.Empty<byte>();
+            private byte[] _back = Array.Empty<byte>();
+            private int _width;
+            private int _height;
             private readonly object _lock = new();
 
             public ProgramFrameSource(Func<(byte[]? Buffer, int Width, int Height)> grab) => _grab = grab;
 
+            public bool HasFrame { get { lock (_lock) return _front.Length > 0; } }
+
             public void UpdateFromUI()
             {
                 var (buf, w, h) = _grab();
-                if (buf != null && w > 0 && h > 0)
+                if (buf == null || w <= 0 || h <= 0) return;
+                if (_back.Length != buf.Length) _back = new byte[buf.Length];
+                Buffer.BlockCopy(buf, 0, _back, 0, buf.Length);
+                lock (_lock)
                 {
-                    lock (_lock)
-                    {
-                        if (_lastBuffer.Length != buf.Length)
-                            _lastBuffer = new byte[buf.Length];
-                        Buffer.BlockCopy(buf, 0, _lastBuffer, 0, buf.Length);
-                        _lastWidth = w;
-                        _lastHeight = h;
-                    }
+                    (_front, _back) = (_back, _front);
+                    _width = w;
+                    _height = h;
                 }
             }
 
@@ -56,12 +76,141 @@ namespace Openmiks
             {
                 lock (_lock)
                 {
-                    width = _lastWidth;
-                    height = _lastHeight;
-                    buffer = _lastBuffer;
-                    return _lastBuffer.Length > 0 && width > 0 && height > 0;
+                    width = _width;
+                    height = _height;
+                    buffer = _front;
+                    return _front.Length > 0 && width > 0 && height > 0;
                 }
             }
+        }
+
+        // Preview and Program monitors take the output's shape (16:9, or 9:16 for vertical).
+        private void ApplyMonitorAspect()
+        {
+            _idleGrabRequested = true; // output size may have changed
+            var (w, h) = OutputSize();
+            double ratio = h > 0 ? (double)w / h : 16.0 / 9.0;
+            PreviewAspect.AspectRatio = ratio;
+            ProgramAspect.AspectRatio = ratio;
+        }
+        private (int Width, int Height) OutputSize()
+        {
+            var parts = (_engine.Configuration.OutputResolution ?? "1920x1080").Split('x');
+            if (parts.Length == 2 && int.TryParse(parts[0], out int w) && int.TryParse(parts[1], out int h) && w >= 320 && h >= 180)
+                return (w, h);
+            return (1920, 1080);
+        }
+
+        public bool LastGrabWasDirect { get; private set; }
+        private double _avgGrabMs;
+        private const double MaxGrabShareInverse = 2.5; // grab interval >= 2.5 x grab cost
+        private byte[] _directFrame = Array.Empty<byte>();
+        public string DirectMissReason { get; private set; } = string.Empty;
+        private byte[]? Miss(string reason) { DirectMissReason = reason; return null; }
+
+        // vMix-style fast path. When Program is one camera or ffmpeg-decoded clip shown full frame
+        // at the output size, with nothing on top (no overlay, transition, FTB) and nothing applied
+        // (see InputItem.IsPlainPicture), the output frame IS the decoded frame: copy it (~2 ms)
+        // instead of software-rendering the UI tree (25-60 ms at 1080p).
+        private byte[]? TryDirectProgramFrame(int w, int h)
+        {
+            var item = ProgramDisplay.Item;
+            if (item == null) return Miss("no Program input");
+            if (!item.IsPlainPicture) return Miss("input has transform/effects/layers");
+            if (FtbMask.Opacity > 0.001 || TransitionTargetDisplay.Opacity > 0.001) return Miss("FTB or transition");
+            if (ProgramDisplay.Opacity < 0.999 || ProgramDisplay.Visibility != Visibility.Visible
+                || !(ProgramDisplay.RenderTransform?.Value.IsIdentity ?? true)) return Miss("Program display moved/faded");
+            var overlays = new List<Grid>();
+            foreach (var host in new[] { Overlay1Host, Overlay2Host, Overlay3Host, Overlay4Host,
+                                         Overlay5Host, Overlay6Host, Overlay7Host, Overlay8Host })
+            {
+                if (host.Visibility == Visibility.Collapsed || host.Opacity <= 0.001) continue;
+                var overlay = host.Children.Count > 0 && host.Children[0] is Openmiks.Controls.InputDisplay { Item: { } o } ? o : null;
+                if (host.Opacity < 0.999) return Miss($"overlay fading ({host.Name})");
+                if (overlay == null || !IsStaticOverlay(overlay)) return Miss($"moving overlay ({host.Name}: {overlay?.Title ?? "?"})");
+                overlays.Add(host);
+            }
+
+            int fw = 0, fh = 0;
+            bool ok = item.Type switch
+            {
+                Models.InputType.Video or Models.InputType.Playlist =>
+                    item.VideoDecoder is { IsRunning: true, IsNetwork: false, HasTransparency: false } dec && dec.TryCopyFrame(ref _directFrame, out fw, out fh),
+                Models.InputType.Camera =>
+                    item.Capture is { IsRunning: true } cap && cap.TryCopyFrame(ref _directFrame, out fw, out fh),
+                _ => false,
+            };
+            if (!ok) return Miss($"no decoded frame ({item.Type}, decoder {(item.VideoDecoder == null ? "none" : item.VideoDecoder.IsRunning ? "running" : "stopped")}, alpha {item.VideoDecoder?.HasTransparency})");
+            if (fw != w || fh != h) return Miss($"source {fw}x{fh} is not the output size {w}x{h}");
+            if (overlays.Count > 0)
+            {
+                if (!RefreshOverlayLayer(overlays, w, h)) return Miss($"overlay render failed: {ProgramSurface.LastError}");
+                ProgramSurface.BlendPremultipliedOver(_overlayLayer, _directFrame, w, _overlayBounds);
+            }
+            DirectMissReason = string.Empty;
+            return _directFrame;
+        }
+
+        // Overlays that only change now and then (logo bug, lower third, clock) are rendered on
+        // their own every OverlayRefreshMs and blended onto the decoded frame (~1-3 ms for a
+        // logo). A video overlay or a fade still takes the full render.
+        private const double OverlayRefreshMs = 250;
+        private byte[] _overlayLayer = Array.Empty<byte>();
+        private (int X0, int Y0, int X1, int Y1) _overlayBounds;
+        private string _overlayKey = string.Empty;
+        private long _overlayStamp;
+
+        private static bool IsStaticOverlay(InputItem item) =>
+            item.Type is Models.InputType.Image or Models.InputType.Title or Models.InputType.Colour or Models.InputType.Clock;
+
+        private bool RefreshOverlayLayer(List<Grid> hosts, int w, int h)
+        {
+            string key = $"{w}x{h}|{string.Join(",", hosts.Select(x => x.Name))}";
+            if (key == _overlayKey && Stopwatch.GetElapsedTime(_overlayStamp).TotalMilliseconds < OverlayRefreshMs) return true;
+            int size = w * h * 4;
+            if (_overlayLayer.Length != size) _overlayLayer = new byte[size];
+            for (int n = 0; n < hosts.Count; n++)
+            {
+                byte[]? layer = ProgramSurface.GrabAt(hosts[n], w, h);
+                if (layer == null || layer.Length < size) { _overlayKey = string.Empty; return false; }
+                if (n == 0) Buffer.BlockCopy(layer, 0, _overlayLayer, 0, size);
+                else ProgramSurface.BlendPremultipliedOver(layer, _overlayLayer, w, ProgramSurface.OpaqueBounds(layer, w, h));
+            }
+            _overlayBounds = ProgramSurface.OpaqueBounds(_overlayLayer, w, h);
+            _overlayKey = key;
+            _overlayStamp = Stopwatch.GetTimestamp();
+            return true;
+        }
+
+        // Runs with WPF's own frame clock (display refresh), which is far steadier than a 33 ms
+        // DispatcherTimer (that one really fires every 31-47 ms). Full rate only while
+        // streaming/recording; otherwise a couple of frames a second keep one ready for Start.
+        private void OnRenderingGrab(object? sender, EventArgs e)
+        {
+            bool active = _engine.IsStreaming || _engine.IsRecording || _engine.NdiOut.IsRunning;
+            // Idle: no periodic grabs. A 1080p grab with video costs tens of ms on the UI thread,
+            // which the operator felt as lag twice a second. Keep one frame (Start only needs its
+            // size) and refresh it on demand: Snapshot, output size change.
+            if (!active)
+            {
+                if (_programFrames.HasFrame && !_idleGrabRequested) return;
+                _idleGrabRequested = false;
+            }
+            // Never let grabbing eat the UI thread: at most ~40% of it goes to grabs. On an
+            // overloaded machine the output repeats frames (FramePump keeps the timeline) but
+            // the switcher still answers clicks. Before this, recording with 1080p video froze
+            // the UI for 1-2 s at a time.
+            double interval = active ? Math.Max(1000.0 / _engine.OutputFps, _avgGrabMs * MaxGrabShareInverse) : 0;
+            double now = _grabClock.Elapsed.TotalMilliseconds;
+            if (now < _nextGrabMs) return;
+            _nextGrabMs = Math.Max(_nextGrabMs + interval, now - interval);
+
+            double before = _grabClock.Elapsed.TotalMilliseconds;
+            _programFrames.UpdateFromUI();
+            LastGrabMs = _grabClock.Elapsed.TotalMilliseconds - before;
+            _avgGrabMs = _avgGrabMs <= 0 ? LastGrabMs : _avgGrabMs * 0.8 + LastGrabMs * 0.2;
+            if (LastGrabMs > MaxGrabMs) { MaxGrabMs = LastGrabMs; MaxGrabWasDirect = LastGrabWasDirect; }
+            GrabCount++;
         }
 
         public MainWindow()
@@ -70,17 +219,43 @@ namespace Openmiks
 
             _engine = new ProductionEngine();
             _engine.PropertyChanged += Engine_PropertyChanged;
+            _engine.RecordFailed += reason => Dispatcher.BeginInvoke(() =>
+                MessageBox.Show(this, $"Recording gagal dimulai:\n\n{reason}", "Openmiks - Recording",
+                                MessageBoxButton.OK, MessageBoxImage.Warning));
+            _engine.MultiCorderFailed += reason => Dispatcher.BeginInvoke(() =>
+                MessageBox.Show(this, $"MultiCorder melewati input berikut:\n\n{reason}", "Openmiks - MultiCorder",
+                                MessageBoxButton.OK, MessageBoxImage.Warning));
+            _engine.StreamFailed += reason => Dispatcher.BeginInvoke(() =>
+                MessageBox.Show(this, reason, "Openmiks - Streaming gagal", MessageBoxButton.OK, MessageBoxImage.Warning));
+            // Find a working GPU encoder now, so Go Live does not wait for it.
+            StreamEncoder.StartHardwareProbe();
 
+            // Program is rendered at the output resolution (Settings > Display), not at the size
+            // of the on-screen monitor, so the stream stays sharp and fixed-size.
             _programFrames = new ProgramFrameSource(() =>
             {
-                byte[]? buf = ProgramSurface.Grab(ProgramContent, out int w, out int h);
+                var (w, h) = OutputSize();
+                w = w / 2 * 2;
+                h = h / 2 * 2;
+                if (TryDirectProgramFrame(w, h) is { } direct)
+                {
+                    LastGrabWasDirect = true;
+                    return (direct, w, h);
+                }
+                LastGrabWasDirect = false;
+                byte[]? buf = ProgramSurface.GrabAt(ProgramContent, w, h);
                 return (buf, w, h);
             });
             _engine.ProgramFrames = _programFrames;
-
-            _programGrabTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
-            _programGrabTimer.Tick += (_, _) => _programFrames.UpdateFromUI();
-            _programGrabTimer.Start();
+            _engine.RefreshProgramFrame = () => Dispatcher.Invoke(_programFrames.UpdateFromUI);
+            if (_engine.ApplyNdiOutput() is { } ndiError) Debug.WriteLine($"[ndi] {ndiError}");
+            CompositionTarget.Rendering += OnRenderingGrab;
+            // Rendering stops while the window is minimized; this backup keeps frames flowing
+            // (the handler is time-gated, so the two never double the frame rate).
+            _grabBackupTimer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Render)
+            { Interval = TimeSpan.FromMilliseconds(10) };
+            _grabBackupTimer.Tick += OnRenderingGrab;
+            _grabBackupTimer.Start();
 
             _webServer = new WebServerService(_engine, 8088);
             _webServer.Start();
@@ -95,14 +270,33 @@ namespace Openmiks
 
             Closing += MainWindow_Closing;
 
+            // MIDI controllers and gamepads run the same shortcut table as the keyboard.
+            _surfaces = new ControlSurfaceInput(Dispatcher);
+            _surfaces.GesturePressed += OnSurfaceGesture;
+            _surfaces.Start();
+
             UpdateUI();
         }
 
         private void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
         {
-            _programGrabTimer.Stop();
+            if (_engine.IsStreaming || _engine.IsRecording)
+            {
+                string what = _engine.IsStreaming && _engine.IsRecording ? "streaming dan recording"
+                            : _engine.IsStreaming ? "streaming" : "recording";
+                if (MessageBox.Show(this, $"Openmiks sedang {what}. Tutup aplikasi dan hentikan {what}?",
+                                    "Openmiks", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+                {
+                    e.Cancel = true;
+                    return;
+                }
+            }
+
+            CompositionTarget.Rendering -= OnRenderingGrab;
+            _grabBackupTimer.Stop();
             _webServer.Stop();
             _tcpServer.Stop();
+            _surfaces.Dispose();
             _engine.Shutdown();
         }
 
@@ -127,6 +321,7 @@ namespace Openmiks
         {
             MasterClockText.Text = DateTime.Now.ToString("HH:mm:ss");
             ResolutionFpsText.Text = $"{_engine.Configuration.OutputResolution} {_engine.Configuration.FrameRate}";
+            ApplyMonitorAspect();
 
             // Update Monitors
             if (PreviewDisplay.Item != _engine.PreviewInput)
@@ -251,9 +446,22 @@ namespace Openmiks
 
             if (_engine.IsStreaming)
             {
-                StreamDot.Fill = new SolidColorBrush(Color.FromRgb(0, 230, 118));
-                StreamText.Text = $"LIVE {_engine.StreamDuration:hh\\:mm\\:ss} ({_engine.StreamBitrateKbps}k)";
-                StreamBtn.Background = new SolidColorBrush(Color.FromRgb(6, 78, 59));
+                var st = _engine.Streaming.Status;
+                if (st == StreamStatus.Live)
+                {
+                    StreamDot.Fill = new SolidColorBrush(Color.FromRgb(0, 230, 118));
+                    StreamText.Text = $"LIVE {_engine.StreamDuration:hh\\:mm\\:ss} ({_engine.StreamBitrateKbps}k)";
+                    StreamBtn.Background = new SolidColorBrush(Color.FromRgb(6, 78, 59));
+                }
+                else
+                {
+                    // Amber: on, but nothing is reaching the audience yet / right now.
+                    StreamDot.Fill = new SolidColorBrush(Color.FromRgb(245, 158, 11));
+                    StreamText.Text = st == StreamStatus.Reconnecting
+                        ? $"RECONNECTING {_engine.Streaming.ReconnectAttempt}/{StreamingEngine.MaxReconnectAttempts}"
+                        : "CONNECTING...";
+                    StreamBtn.Background = new SolidColorBrush(Color.FromRgb(120, 53, 15));
+                }
             }
             else
             {
@@ -262,7 +470,17 @@ namespace Openmiks
                 StreamBtn.Background = new SolidColorBrush(Color.FromRgb(37, 37, 40));
             }
 
-            PgmStatsText.Text = $"REC: {(_engine.IsRecording ? $"{_engine.RecordDuration:hh\\:mm\\:ss} [{_engine.RecordFileSize}]{(_engine.Recording.UsesProgramSurface ? " PROG" : " SCRN")}" : "OFF")} • STREAM: {(_engine.IsStreaming ? $"{_engine.StreamDuration:hh\\:mm\\:ss} [{_engine.StreamBitrateKbps} kbps]{(_engine.Streaming.ReportedLive ? "" : " (no encoder)")}" : "OFF")}";
+            string streamStats = "OFF";
+            if (_engine.IsStreaming)
+            {
+                var str = _engine.Streaming;
+                string audio = str.HasAudio ? $"audio: {string.Join(" + ", str.AudioSources)}" : "audio: SILENT";
+                string health = str.IsStruggling ? $" ⚠ LAMBAT {str.EncoderSpeed:0.00}x: turunkan bitrate/resolusi" : $" {str.EncoderSpeed:0.00}x";
+                streamStats = $"{_engine.StreamDuration:hh\\:mm\\:ss} {str.Status} {_engine.StreamBitrateKbps} kbps{health}, " +
+                              $"{StreamEncoder.Describe(str.Encoder)}, drop {str.DroppedFrames}, {audio}";
+            }
+            PgmStatsText.Text = $"REC: {(_engine.IsRecording ? $"{_engine.RecordDuration:hh\\:mm\\:ss} [{_engine.RecordFileSize}]" : "OFF")} • " +
+                                $"STREAM: {streamStats} • {OutputSize().Width}x{OutputSize().Height}@{_engine.OutputFps} render {LastGrabMs:0} ms";
 
             // Audio Meters: Master
             MasterMeterL.Value = _engine.MasterLevelL;
@@ -318,14 +536,27 @@ namespace Openmiks
         {
             if (IsLoaded && !_engine.IsTransitioning)
             {
-                _engine.SetTBar(e.NewValue);
+                _engine.SetTBar(e.NewValue, physicalBar: true);
             }
         }
 
         private void Ftb_Click(object sender, RoutedEventArgs e) => _engine.ToggleFTB();
 
         private void RecordBtn_Click(object sender, RoutedEventArgs e) => _engine.ToggleRecord();
-        private void StreamBtn_Click(object sender, RoutedEventArgs e) => _engine.ToggleStream();
+        private void StreamBtn_Click(object sender, RoutedEventArgs e)
+        {
+            if (!_engine.IsStreaming)
+            {
+                var warnings = _engine.StreamWarnings();
+                if (warnings.Count > 0 &&
+                    MessageBox.Show(this, string.Join("\n\n", warnings) + "\n\nTetap mulai streaming?", "Openmiks - Cek sebelum live",
+                                    MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+                {
+                    return;
+                }
+            }
+            _engine.ToggleStream();
+        }
 
         private void ExternalBtn_Click(object sender, RoutedEventArgs e)
         {
@@ -374,10 +605,14 @@ namespace Openmiks
                     display.AttachPlayout(_engine.Playout);
                 }
 
-                if (hostLayer.Visibility != Visibility.Visible)
+                // Also when visible but mid fade-out (overlay re-taken within 180 ms): otherwise
+                // the running fade-out ends at 0 and the overlay is on air but invisible.
+                if (hostLayer.Visibility != Visibility.Visible || !Equals(hostLayer.Tag, "in"))
                 {
+                    double from = hostLayer.Visibility == Visibility.Visible ? hostLayer.Opacity : 0.0;
                     hostLayer.Visibility = Visibility.Visible;
-                    var anim = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(220))
+                    hostLayer.Tag = "in";
+                    var anim = new DoubleAnimation(from, 1.0, TimeSpan.FromMilliseconds(220))
                     {
                         EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
                     };
@@ -390,8 +625,11 @@ namespace Openmiks
             }
             else
             {
-                if (hostLayer.Visibility == Visibility.Visible && hostLayer.Opacity > 0.05)
+                // Start the fade-out once; UpdateUI runs on every engine change and restarting
+                // it each time kept the fade from ever completing.
+                if (hostLayer.Visibility == Visibility.Visible && !Equals(hostLayer.Tag, "out"))
                 {
+                    hostLayer.Tag = "out";
                     var anim = new DoubleAnimation(hostLayer.Opacity, 0.0, TimeSpan.FromMilliseconds(180))
                     {
                         EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
@@ -465,6 +703,9 @@ namespace Openmiks
             if (dlg.ShowDialog() == true)
             {
                 ResolutionFpsText.Text = $"{_engine.Configuration.OutputResolution} {_engine.Configuration.FrameRate}";
+                ApplyMonitorAspect();
+                if (_engine.ApplyNdiOutput() is { } ndiError)
+                    MessageBox.Show(this, ndiError, "Openmiks - NDI", MessageBoxButton.OK, MessageBoxImage.Warning);
                 if (_webServer.Port != _engine.Configuration.WebServerPort)
                 {
                     _webServer.Stop();
@@ -486,7 +727,7 @@ namespace Openmiks
                 _engine.Inputs.Add(new InputItem { Number = 2, Title = "Studio Clock", Type = Models.InputType.Clock });
                 _engine.SetProgram(1);
                 _engine.SetPreview(2);
-                Title = "Openmix 29.0 Pro - Untitled Preset";
+                Title = "Openmiks 29 Pro - Untitled Preset";
                 UpdateUI();
             }
         }
@@ -495,14 +736,14 @@ namespace Openmiks
         {
             var dlg = new Microsoft.Win32.OpenFileDialog
             {
-                Filter = "vMix / Openmix Preset (*.vmix)|*.vmix|All Files (*.*)|*.*",
-                Title = "Open Openmix Preset"
+                Filter = "vMix / Openmiks Preset (*.vmix)|*.vmix|All Files (*.*)|*.*",
+                Title = "Open Openmiks Preset"
             };
             if (dlg.ShowDialog() == true)
             {
                 if (PresetService.LoadPreset(dlg.FileName, _engine, _engine.Configuration))
                 {
-                    Title = $"Openmix 29.0 Pro - {System.IO.Path.GetFileNameWithoutExtension(dlg.FileName)}";
+                    Title = $"Openmiks 29 Pro - {System.IO.Path.GetFileNameWithoutExtension(dlg.FileName)}";
                     UpdateUI();
                 }
                 else
@@ -516,14 +757,14 @@ namespace Openmiks
         {
             var dlg = new Microsoft.Win32.SaveFileDialog
             {
-                Filter = "vMix / Openmix Preset (*.vmix)|*.vmix",
-                Title = "Save Openmix Preset",
+                Filter = "vMix / Openmiks Preset (*.vmix)|*.vmix",
+                Title = "Save Openmiks Preset",
                 FileName = "StudioProduction.vmix"
             };
             if (dlg.ShowDialog() == true)
             {
                 PresetService.SavePreset(dlg.FileName, _engine, _engine.Configuration);
-                Title = $"Openmix 29.0 Pro - {System.IO.Path.GetFileNameWithoutExtension(dlg.FileName)}";
+                Title = $"Openmiks 29 Pro - {System.IO.Path.GetFileNameWithoutExtension(dlg.FileName)}";
                 MessageBox.Show("Preset saved successfully!", "Preset Saved", MessageBoxButton.OK, MessageBoxImage.Information);
             }
         }
@@ -532,7 +773,7 @@ namespace Openmiks
         {
             if (sender is FrameworkElement el && el.Tag is InputItem item)
             {
-                var dlg = new InputSettingsWindow(item) { Owner = this };
+                var dlg = new InputSettingsWindow(item, _engine.Inputs) { Owner = this };
                 if (dlg.ShowDialog() == true && dlg.IsDeleted)
                 {
                     _engine.Inputs.Remove(item);
@@ -649,75 +890,64 @@ namespace Openmiks
             }
         }
 
+        // PreviewKeyDown: hotkeys win over a focused button (Space on a focused STREAM button
+        // used to stop the stream instead of cutting), but typing in text fields is left alone.
         private void Window_KeyDown(object sender, KeyEventArgs e)
         {
-            if (e.Key == Key.Space)
+            if (Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase or PasswordBox
+                || (Keyboard.FocusedElement is ComboBox { IsEditable: true }))
             {
-                _engine.Cut();
-                e.Handled = true;
+                return;
             }
-            else if (e.Key == Key.Enter)
-            {
-                _engine.StartTransition(TransitionEffect.Fade);
-                e.Handled = true;
-            }
-            else if (e.Key == Key.F1)
-            {
-                _engine.ToggleOverlay(1);
-                e.Handled = true;
-            }
-            else if (e.Key == Key.F2)
-            {
-                _engine.ToggleOverlay(2);
-                e.Handled = true;
-            }
-            else if (e.Key == Key.F3)
-            {
-                _engine.ToggleOverlay(3);
-                e.Handled = true;
-            }
-            else if (e.Key == Key.F4)
-            {
-                _engine.ToggleOverlay(4);
-                e.Handled = true;
-            }
-            else if (e.Key == Key.F5)
-            {
-                _engine.ToggleOverlay(5);
-                e.Handled = true;
-            }
-            else if (e.Key == Key.F6)
-            {
-                _engine.ToggleOverlay(6);
-                e.Handled = true;
-            }
-            else if (e.Key == Key.F7)
-            {
-                _engine.ToggleOverlay(7);
-                e.Handled = true;
-            }
-            else if (e.Key == Key.F8)
-            {
-                _engine.ToggleOverlay(8);
-                e.Handled = true;
-            }
-            else if (e.Key == Key.F11)
+            // Alt+key arrives as Key.System with the real key in SystemKey.
+            Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+            var binding = Shortcuts.Find(_engine.Configuration.Shortcuts, Shortcuts.Gesture(key, Keyboard.Modifiers));
+            if (binding == null) return;
+
+            RunShortcut(binding);
+            e.Handled = true;
+        }
+
+        // Set while the Shortcuts window is waiting for a key: MIDI and pad presses go there instead.
+        public Action<string>? SurfaceCapture { get; set; }
+
+        private void OnSurfaceGesture(string gesture, int? value, int? previous)
+        {
+            if (SurfaceCapture is { } capture) { capture(gesture); return; }
+            var binding = Shortcuts.Find(_engine.Configuration.Shortcuts, gesture);
+            if (binding != null && Shortcuts.ShouldRun(binding, value, previous)) RunShortcut(binding, value);
+        }
+
+        private void RunShortcut(ShortcutBinding binding, int? controlValue = null)
+        {
+            if (string.Equals(binding.Function, Shortcuts.FullscreenFunction, StringComparison.OrdinalIgnoreCase))
             {
                 FullscreenBtn_Click(this, new RoutedEventArgs());
-                e.Handled = true;
+                return;
             }
-            else if (e.Key >= Key.D1 && e.Key <= Key.D9)
+            _engine.ExecuteApiFunction(binding.Function, Shortcuts.ToApiParameters(binding, controlValue));
+        }
+
+        private void Shortcuts_Click(object sender, RoutedEventArgs e)
+        {
+            var win = new Views.ShortcutsWindow(_engine.Configuration) { Owner = this };
+            win.SurfaceCaptureChanged = capture => SurfaceCapture = capture;
+            win.ShowDialog();
+            SurfaceCapture = null;
+        }
+
+        private void MultiCorder_Click(object sender, RoutedEventArgs e)
+        {
+            new Views.MultiCorderWindow(_engine) { Owner = this }.Show();
+        }
+
+        private void Snapshot_Click(object sender, RoutedEventArgs e)
+        {
+            string? path = _engine.SaveSnapshot();
+            if (path == null)
             {
-                int inputNum = e.Key - Key.D0;
-                if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
-                {
-                    _engine.SetProgram(inputNum);
-                }
-                else
-                {
-                    _engine.SetPreview(inputNum);
-                }
-                e.Handled = true;
+                MessageBox.Show(this, "Snapshot gagal: Program output belum siap atau folder tidak bisa ditulis.",
+                                "Openmiks - Snapshot", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
     }

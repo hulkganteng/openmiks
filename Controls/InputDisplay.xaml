@@ -6,7 +6,7 @@
              xmlns:local="clr-namespace:Openmiks.Controls"
              mc:Ignorable="d" 
              d:DesignHeight="300" d:DesignWidth="400">
-    <Grid x:Name="RootContainer" Background="#0D0D10" ClipToBounds="True">
+    <Grid x:Name="RootContainer" Background="#0D0D10">
         <!-- Object Transform & Crop Host (OBS / vMix Pan, Zoom, Rotation, Crop) -->
         <Grid x:Name="TransformHost" RenderTransformOrigin="0.5,0.5">
             <Grid.RenderTransform>
@@ -17,11 +17,15 @@
                 </TransformGroup>
             </Grid.RenderTransform>
 
-        <!-- 1. VIDEO PLAYER (Native MediaElement) -->
+        <!-- Colour correction applies here; chroma key stays on TransformHost, so both can run -->
+        <Grid x:Name="ColourHost">
+
+        <!-- 1. VIDEO PLAYER (Native MediaElement + FFmpeg Fallback for .mov/ProRes/Alpha) -->
         <Grid x:Name="VideoRoot" Visibility="Collapsed">
             <MediaElement x:Name="VideoPlayer" LoadedBehavior="Manual" UnloadedBehavior="Stop" Stretch="Uniform" ScrubbingEnabled="True"
-                          MediaEnded="VideoPlayer_MediaEnded"/>
-            <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Background="#B0000000" CornerRadius="3" Padding="6,2" Margin="6">
+                          MediaEnded="VideoPlayer_MediaEnded" MediaFailed="VideoPlayer_MediaFailed"/>
+            <Image x:Name="FfmpegVideoImage" Stretch="Uniform" Visibility="Collapsed" />
+            <Border x:Name="VideoInfo" HorizontalAlignment="Left" VerticalAlignment="Bottom" Background="#B0000000" CornerRadius="3" Padding="6,2" Margin="6">
                 <StackPanel Orientation="Horizontal">
                     <TextBlock Text="▶ " Foreground="#00E676" FontSize="10"/>
                     <TextBlock x:Name="VideoTimeText" Text="00:00 / 00:00" Foreground="#FFFFFF" FontSize="10" FontFamily="Consolas, monospace"/>
@@ -31,7 +35,7 @@
 
         <!-- 2. CAMERA / VIDEO CAPTURE DEVICE -->
         <Grid x:Name="CameraRoot" Visibility="Collapsed">
-            <Border Background="#15202B">
+            <Border x:Name="CameraBgBorder" Background="#15202B">
                 <Grid>
                     <!-- Real DirectShow feed (ffmpeg dshow -> WriteableBitmap) -->
                     <Image x:Name="CameraImage" Stretch="Uniform" />
@@ -39,14 +43,16 @@
                     <!-- Shown only while no capture graph is running -->
                     <Grid x:Name="CameraPlaceholder">
                         <Ellipse Width="70" Height="70" Fill="#1E3A8A" Opacity="0.4" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <Viewbox StretchDirection="DownOnly" Margin="6">
                         <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                             <TextBlock Text="📷" FontSize="26" HorizontalAlignment="Center" Margin="0,0,0,4"/>
                             <TextBlock x:Name="CameraNameText" Text="LIVE CAMERA FEED" Foreground="#93C5FD" FontWeight="Black" FontSize="13" HorizontalAlignment="Center"/>
                             <TextBlock x:Name="CameraSpecText" Text="1920x1080 @ 59.94p • DirectShow" Foreground="#64748B" FontSize="10" HorizontalAlignment="Center" Margin="0,2,0,0"/>
                         </StackPanel>
+                        </Viewbox>
                     </Grid>
 
-                    <Border HorizontalAlignment="Right" VerticalAlignment="Top" Background="#AA000000" CornerRadius="3" Padding="6,2" Margin="6">
+                    <Border x:Name="CameraInfo" HorizontalAlignment="Right" VerticalAlignment="Top" Background="#AA000000" CornerRadius="3" Padding="6,2" Margin="6">
                         <TextBlock x:Name="CameraSourceBadge" Text="DIRECTSHOW" Foreground="#38BDF8" FontSize="9" FontWeight="Bold"/>
                     </Border>
                 </Grid>
@@ -56,7 +62,7 @@
         <!-- 3. DESKTOP CAPTURE (Live Screen) -->
         <Grid x:Name="DesktopRoot" Visibility="Collapsed">
             <Image x:Name="DesktopImage" Stretch="Uniform" />
-            <Border HorizontalAlignment="Right" VerticalAlignment="Top" Background="#B0000000" CornerRadius="3" Padding="6,2" Margin="6">
+            <Border x:Name="DesktopInfo" HorizontalAlignment="Right" VerticalAlignment="Top" Background="#B0000000" CornerRadius="3" Padding="6,2" Margin="6">
                 <TextBlock Text="DESKTOP LIVE" Foreground="#00E676" FontSize="9" FontWeight="Bold"/>
             </Border>
         </Grid>
@@ -70,7 +76,7 @@
         <Grid x:Name="AudioRoot" Visibility="Collapsed">
             <MediaElement x:Name="AudioPlayer" LoadedBehavior="Manual" UnloadedBehavior="Stop" Visibility="Collapsed"
                           MediaEnded="AudioPlayer_MediaEnded"/>
-            <Border Background="#181820">
+            <Border x:Name="AudioInfo" Background="#181820">
                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                     <TextBlock Text="🎵" FontSize="30" HorizontalAlignment="Center" Margin="0,0,0,6"/>
                     <TextBlock x:Name="AudioTitleText" Text="Audio File Player" Foreground="#E2E8F0" FontWeight="Bold" FontSize="13" HorizontalAlignment="Center"/>
@@ -128,7 +134,7 @@
                 <Rectangle Grid.Column="2" Fill="#32006A" /><Rectangle Grid.Column="3" Fill="#131313" />
                 <Rectangle Grid.Column="4" Fill="#090909" />
             </Grid>
-            <Border HorizontalAlignment="Center" VerticalAlignment="Center" Background="#B0000000" CornerRadius="4" Padding="14,6">
+            <Border x:Name="BarsInfo" HorizontalAlignment="Center" VerticalAlignment="Center" Background="#B0000000" CornerRadius="4" Padding="14,6">
                 <StackPanel HorizontalAlignment="Center">
                     <TextBlock Text="SMPTE COLOR BARS" Foreground="#FFFFFF" FontWeight="Black" FontSize="13" FontFamily="Consolas, monospace" HorizontalAlignment="Center"/>
                     <TextBlock Text="1000Hz TONE • 1080p59.94" Foreground="#FFD700" FontWeight="Bold" FontSize="10" HorizontalAlignment="Center" Margin="0,2,0,0"/>
@@ -164,8 +170,11 @@
                     <Viewbox x:Name="TitleTemplateHost" Visibility="Collapsed" Stretch="Uniform" IsHitTestVisible="False"/>
 
                     <!-- Built-in lower third, used when no template is attached -->
-                    <Grid x:Name="BuiltInTitle">
-                    <Grid VerticalAlignment="Bottom" Margin="24,0,24,24">
+                    <!-- Laid out on a fixed 16:9 canvas and scaled, so a thumbnail shows the same
+                         lower third as Program instead of clipping it, and 1080p gets a readable size -->
+                    <Viewbox x:Name="BuiltInTitle" Stretch="Uniform">
+                    <Grid Width="640" Height="360">
+                    <Grid VerticalAlignment="Bottom" HorizontalAlignment="Left" MaxWidth="592" Margin="24,0,24,24">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
@@ -174,10 +183,11 @@
                             <TextBlock x:Name="HeadlineText" Text="BREAKING NEWS" Foreground="White" FontWeight="Black" FontSize="14"/>
                         </Border>
                         <Border Grid.Row="1" Background="#E60F172A" BorderBrush="#DC2626" BorderThickness="0,2,0,0" Padding="14,8" CornerRadius="0,4,4,4">
-                            <TextBlock x:Name="SubtitleText" Text="vMix Live Production System Initialized" Foreground="#F1F5F9" FontWeight="SemiBold" FontSize="13"/>
+                            <TextBlock x:Name="SubtitleText" Text="vMix Live Production System Initialized" Foreground="#F1F5F9" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis"/>
                         </Border>
                     </Grid>
                     </Grid>
+                    </Viewbox>
                 </Grid>
             </Border>
         </Grid>
@@ -185,7 +195,7 @@
         <!-- 9. SOLID COLOUR / BACKDROP -->
         <Grid x:Name="ColorRoot" Visibility="Collapsed">
             <Border x:Name="ColorBorder" Background="#1E3A5F">
-                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel x:Name="ColourInfo" HorizontalAlignment="Center" VerticalAlignment="Center">
                     <TextBlock x:Name="ColorInputTitle" Text="COLOUR BACKDROP" Foreground="#DBEAFE" FontWeight="Black" FontSize="15" HorizontalAlignment="Center"/>
                 </StackPanel>
             </Border>
@@ -209,10 +219,14 @@
 
         <!-- Fallback / No Signal -->
         <Grid x:Name="NoSignalRoot" Visibility="Collapsed">
-            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+            <StackPanel x:Name="NoSignalInfo" HorizontalAlignment="Center" VerticalAlignment="Center">
                 <TextBlock Text="NO SIGNAL" Foreground="#444444" FontSize="15" FontWeight="Black" HorizontalAlignment="Center"/>
             </StackPanel>
         </Grid>
         </Grid>
+        </Grid>
+
+        <!-- Input layers (vMix MultiView): other inputs drawn on top, outside this input's own transform/key -->
+        <local:LayerPanel x:Name="LayerHost" IsHitTestVisible="False"/>
     </Grid>
 </UserControl>

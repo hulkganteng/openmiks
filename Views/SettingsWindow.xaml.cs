@@ -46,6 +46,16 @@ namespace Openmiks.Views
             // Monitor
             MonitorCombo.SelectedIndex = Math.Clamp(_config.FullscreenMonitorIndex, 0, MonitorCombo.Items.Count - 1);
 
+            // NDI output
+            NdiEnabledCheck.IsChecked = _config.EnableNdi;
+            NdiNameBox.Text = _config.NdiOutputName;
+            string? ndiLib = NdiRuntime.FindLibrary();
+            NdiStatusText.Text = ndiLib == null
+                ? "NDI runtime not found. Install NDI Tools (ndi.video) to use NDI output."
+                : _engine.NdiOut.IsRunning
+                    ? $"Sending as \"{_engine.NdiOut.SourceName}\" • {_engine.NdiOut.Connections} receiver(s) • {ndiLib}"
+                    : $"NDI runtime: {ndiLib}" + (string.IsNullOrEmpty(_engine.NdiOut.LastError) ? "" : $"\nLast error: {_engine.NdiOut.LastError}");
+
             // Recording
             RecFolderBox.Text = _config.RecordingFolder;
             foreach (ComboBoxItem item in RecFormatCombo.Items)
@@ -71,6 +81,16 @@ namespace Openmiks.Views
 
             StreamUrlBox.Text = _config.StreamingUrl;
             StreamKeyBox.Text = _config.StreamingKey;
+            StreamKeyPassword.Password = _config.StreamingKey;
+            DesktopAudioCheck.IsChecked = _config.IncludeDesktopAudio;
+            SelectKbps(StreamBitrateCombo, _config.StreamingBitrateKbps);
+            EncoderCombo.SelectedIndex = 0;
+            foreach (ComboBoxItem item in EncoderCombo.Items)
+            {
+                if (string.Equals(item.Tag?.ToString(), _config.StreamingEncoder, StringComparison.OrdinalIgnoreCase))
+                    EncoderCombo.SelectedItem = item;
+            }
+            SelectKbps(RecBitrateCombo, _config.RecordingBitrateKbps);
 
             // Web
             WebEnabledCheck.IsChecked = _config.WebServerEnabled;
@@ -88,6 +108,12 @@ namespace Openmiks.Views
             MicAux1Combo.Items.Clear();
             MicAux2Combo.Items.Clear();
 
+            string? defaultMic = ProgramAudioMixer.DefaultCaptureDeviceName();
+            MicAux1Combo.Items.Add(new ComboBoxItem
+            {
+                Content = defaultMic != null ? $"Otomatis: mic default Windows ({defaultMic})" : "Otomatis: mic default Windows (tidak ada)",
+                Tag = VMixConfiguration.AutoMic
+            });
             MicAux1Combo.Items.Add(new ComboBoxItem { Content = "Disabled", Tag = "" });
             MicAux2Combo.Items.Add(new ComboBoxItem { Content = "Disabled", Tag = "" });
 
@@ -153,7 +179,7 @@ namespace Openmiks.Views
             {
                 string s = item.Content.ToString()!;
                 if (s.Contains("YouTube"))
-                    StreamUrlBox.Text = "rtmp://a.rtmp.youtube.com/live2";
+                    StreamUrlBox.Text = "rtmps://a.rtmps.youtube.com:443/live2";
                 else if (s.Contains("Facebook"))
                     StreamUrlBox.Text = "rtmps://live-api-s.facebook.com:443/rtmp/";
                 else if (s.Contains("Twitch"))
@@ -191,6 +217,8 @@ namespace Openmiks.Views
             }
 
             _config.FullscreenMonitorIndex = MonitorCombo.SelectedIndex;
+            _config.EnableNdi = NdiEnabledCheck.IsChecked == true;
+            if (!string.IsNullOrWhiteSpace(NdiNameBox.Text)) _config.NdiOutputName = NdiNameBox.Text.Trim();
             _config.RecordingFolder = RecFolderBox.Text.Trim();
 
             if (RecFormatCombo.SelectedItem is ComboBoxItem fmtItem)
@@ -207,10 +235,14 @@ namespace Openmiks.Views
                 _config.StreamingService = srvItem.Content.ToString()!;
             }
             _config.StreamingUrl = StreamUrlBox.Text.Trim();
-            _config.StreamingKey = StreamKeyBox.Text.Trim();
+            _config.StreamingKey = (ShowKeyCheck.IsChecked == true ? StreamKeyBox.Text : StreamKeyPassword.Password).Trim();
+            _config.IncludeDesktopAudio = DesktopAudioCheck.IsChecked == true;
+            if (ReadKbps(StreamBitrateCombo) is int streamKbps) _config.StreamingBitrateKbps = streamKbps;
+            if (EncoderCombo.SelectedItem is ComboBoxItem encItem) _config.StreamingEncoder = encItem.Tag?.ToString() ?? "auto";
+            if (ReadKbps(RecBitrateCombo) is int recKbps) _config.RecordingBitrateKbps = recKbps;
 
             _config.WebServerEnabled = WebEnabledCheck.IsChecked == true;
-            if (int.TryParse(WebPortBox.Text.Trim(), out int port) && port > 0)
+            if (int.TryParse(WebPortBox.Text.Trim(), out int port) && port is > 0 and <= 65535)
             {
                 _config.WebServerPort = port;
             }
@@ -229,6 +261,74 @@ namespace Openmiks.Views
 
             DialogResult = true;
             Close();
+        }
+
+        // Bitrate items read "6000 kbps (...)" or "8 Mbps (8000 kbps - ...)": the kbps figure is
+        // the number right before "kbps".
+        private static int? KbpsOf(ComboBoxItem item)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(item.Content?.ToString() ?? "", @"(\d+)\s*kbps");
+            return m.Success ? int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) : null;
+        }
+
+        private static int? ReadKbps(ComboBox combo) => combo.SelectedItem is ComboBoxItem item ? KbpsOf(item) : null;
+
+        private static void SelectKbps(ComboBox combo, int kbps)
+        {
+            foreach (ComboBoxItem item in combo.Items)
+            {
+                if (KbpsOf(item) == kbps)
+                {
+                    combo.SelectedItem = item;
+                    return;
+                }
+            }
+            if (combo.SelectedItem == null) combo.SelectedIndex = 0;
+        }
+
+        // Opens a TCP connection to the ingest server: tells "network/firewall blocks it" apart
+        // from "key rejected" before going live. Sends no stream and no key.
+        private async void TestConnection_Click(object sender, RoutedEventArgs e)
+        {
+            ConnectionResultText.Visibility = Visibility.Visible;
+            ConnectionResultText.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(170, 170, 170));
+            if (!Uri.TryCreate(StreamUrlBox.Text.Trim(), UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Host))
+            {
+                ConnectionResultText.Text = "URL tidak valid.";
+                return;
+            }
+            int port = uri.Port > 0 ? uri.Port : uri.Scheme.Equals("rtmps", StringComparison.OrdinalIgnoreCase) ? 443 : 1935;
+            ConnectionResultText.Text = $"Menghubungi {uri.Host}:{port} ...";
+            TestConnectionBtn.IsEnabled = false;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            bool ok;
+            try
+            {
+                using var tcp = new System.Net.Sockets.TcpClient();
+                var connect = tcp.ConnectAsync(uri.Host, port);
+                ok = await Task.WhenAny(connect, Task.Delay(5000)) == connect && tcp.Connected;
+            }
+            catch
+            {
+                ok = false;
+            }
+            TestConnectionBtn.IsEnabled = true;
+            ConnectionResultText.Foreground = new System.Windows.Media.SolidColorBrush(ok
+                ? System.Windows.Media.Color.FromRgb(0, 230, 118)
+                : System.Windows.Media.Color.FromRgb(239, 68, 68));
+            ConnectionResultText.Text = ok
+                ? $"Server terjangkau ({uri.Host}:{port}, {sw.ElapsedMilliseconds} ms). Jika nanti ditolak, berarti stream key yang perlu dicek."
+                : $"Server tidak terjangkau ({uri.Host}:{port}). Periksa internet, atau jaringan memblokir port {port}" +
+                  (port == 443 ? "; coba rtmp://a.rtmp.youtube.com/live2." : "; coba rtmps://a.rtmps.youtube.com:443/live2.");
+        }
+
+        private void ShowKey_Changed(object sender, RoutedEventArgs e)
+        {
+            bool show = ShowKeyCheck.IsChecked == true;
+            if (show) StreamKeyBox.Text = StreamKeyPassword.Password;
+            else StreamKeyPassword.Password = StreamKeyBox.Text;
+            StreamKeyBox.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            StreamKeyPassword.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
         }
 
         private void Cancel_Click(object sender, RoutedEventArgs e)

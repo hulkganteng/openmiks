@@ -1,14 +1,14 @@
 {
   "AddInputDialog.xaml": {
-    "mtime": 1792481286.9456754,
-    "seen": 1792481390.4110954,
-    "ast_hash": "fc1de4c70ad80d4d7c5355ca064d17dd",
+    "mtime": 1797933265.5324588,
+    "seen": 1797934114.7988384,
+    "ast_hash": "a163b88cf95a3cf103fe423496080790",
     "semantic_hash": ""
   },
   "AddInputDialog.xaml.cs": {
-    "mtime": 1792481286.951182,
-    "seen": 1792481390.4111004,
-    "ast_hash": "9d03b86bdbd4aa4d54f7a268bbc04b0a",
+    "mtime": 1797933265.4489486,
+    "seen": 1797934114.7988575,
+    "ast_hash": "55f12ac88ebb1ecd2dec427f2fe7df84",
     "semantic_hash": ""
   },
   "App.xaml": {
@@ -18,9 +18,9 @@
     "semantic_hash": ""
   },
   "App.xaml.cs": {
-    "mtime": 1792481286.953118,
-    "seen": 1792481390.4111042,
-    "ast_hash": "637598d686c3a2717300f4eceba1d77c",
+    "mtime": 1797935639.6622367,
+    "seen": 1797940489.1593688,
+    "ast_hash": "4441becccaf9c4c57f99420d87c7bf86",
     "semantic_hash": ""
   },
   "AssemblyInfo.cs": {
@@ -30,15 +30,15 @@
     "semantic_hash": ""
   },
   "Controls/InputDisplay.xaml": {
-    "mtime": 1792481286.95812,
-    "seen": 1792481390.4111085,
-    "ast_hash": "de0406bf649ad603cd460982da86e14a",
+    "mtime": 1797942228.0308433,
+    "seen": 1797942387.6334922,
+    "ast_hash": "24516036cf00180c22b692bdd7c15e91",
     "semantic_hash": ""
   },
   "Controls/InputDisplay.xaml.cs": {
-    "mtime": 1792481286.9591205,
-    "seen": 1792481390.41111,
-    "ast_hash": "eb62f6a5c352df7296a370bb6af58b52",
+    "mtime": 1797939618.03282,
+    "seen": 1797940489.159382,
+    "ast_hash": "9e0b93c2738e8ff338cd334c508c67e2",
     "semantic_hash": ""
   },
   "Controls/VirtualSetView.xaml": {
@@ -54,21 +54,21 @@
     "semantic_hash": ""
   },
   "Effects/ChromaKeyEffect.cs": {
-    "mtime": 1792481286.9730966,
-    "seen": 1792481390.4111164,
-    "ast_hash": "b3050129b2c1f81c0691e42038aa875e",
+    "mtime": 1797585537.150314,
+    "seen": 1797585707.2103658,
+    "ast_hash": "fd3c32708b46fe6f0424a280bc256689",
     "semantic_hash": ""
   },
   "MainWindow.xaml": {
-    "mtime": 1792481286.975097,
-    "seen": 1792481390.4111176,
-    "ast_hash": "698f1359bdc6134ba14c4b96f2794ce7",
+    "mtime": 1797936883.3443737,
+    "seen": 1797940489.1594028,
+    "ast_hash": "807d3a73886ad6afeae8ef58bc37ef01",
     "semantic_hash": ""
   },
   "MainWindow.xaml.cs": {
-    "mtime": 1792481286.978095,
-    "seen": 1792481390.4111192,
-    "ast_hash": "3b0ca51ff2e2f65b88c589501944e7b0",
+    "mtime": 1797940126.6183925,
+    "seen": 1797940489.159405,
+    "ast_hash": "366f86acfdc6266db774f60e90b9cd02",
     "semantic_hash": ""
   },
   "Models/AudioBusses.cs": {
@@ -90,9 +90,9 @@
     "semantic_hash": ""
   },
   "Models/InputItem.cs": {
-    "mtime": 1792481286.9820952,
-    "seen": 1792481390.4111233,
-    "ast_hash": "b87b1d91aea3c51407eb023487ded751",
+    "mtime": 1797932280.729999,
+    "seen": 1797934114.7989786,
+    "ast_hash": "ae8a8e4e3ef7d66dad739f6438667728",
     "semantic_hash": ""
   },
   "Models/ReplayModels.cs": {
@@ -108,9 +108,9 @@
     "semantic_hash": ""
   },
   "Models/VMixConfiguration.cs": {
-    "mtime": 1792481286.9880972,
-    "seen": 1792481390.4111264,
-    "ast_hash": "dc2cd1caf754fcd2947f33b6b2cb328f",
+    "mtime": 1797933376.7098632,
+    "seen": 1797934114.799008,
+    "ast_hash": "a7fe478cd187c926d3743dfb4cf0b179",
     "semantic_hash": ""
   },
   "Models/VirtualSet.cs": {
@@ -120,9 +120,9 @@
     "semantic_hash": ""
   },
   "Services/AudioMeterService.cs": {
-    "mtime": 1792481286.9960914,
-    "seen": 1792481390.4111302,
-    "ast_hash": "3e64705d87c258d8af7f017ec6c91218",
+    "mtime": 1797582826.420408,
+    "seen": 1797585042.2396202,
+    "ast_hash": "0aa32b49058d469d36d4eecc51ccf9b9",
     "semantic_hash": ""
   },
   "Services/AudioMixerEngine.cs": {
@@ -132,15 +132,15 @@
     "semantic_hash": ""
   },
   "Services/CameraCaptureService.cs": {
-    "mtime": 1792481287.0040915,
-    "seen": 1792481390.411132,
-    "ast_hash": "6cd5141b321187e660c48ffece6b6a5d",
+    "mtime": 1797938969.7590966,
+    "seen": 1797940489.15946,
+    "ast_hash": "0b340f9f829ccd2f92d6442c1817fe91",
     "semantic_hash": ""
   },
   "Services/CameraDeviceService.cs": {
-    "mtime": 1792481287.0070922,
-    "seen": 1792481390.4111333,
-    "ast_hash": "1727b8960e283d7723ce322a625446b3",
+    "mtime": 1797582826.4214053,
+    "seen": 1797585042.239628,
+    "ast_hash": "d985153bb801e67b4c8de27dd562a809",
     "semantic_hash": ""
   },
   "Services/InstantReplayEngine.cs": {
@@ -150,9 +150,9 @@
     "semantic_hash": ""
   },
   "Services/NdiDiscoveryService.cs": {
-    "mtime": 1792481287.009092,
-    "seen": 1792481390.4111369,
-    "ast_hash": "1a128ed87d741f0a83927bac86ff8420",
+    "mtime": 1797933376.6513436,
+    "seen": 1797934114.79908,
+    "ast_hash": "6403eec4329ca59d53e6bacfdddfb54f",
     "semantic_hash": ""
   },
   "Services/NdiSrtService.cs": {
@@ -168,33 +168,33 @@
     "semantic_hash": ""
   },
   "Services/PresetService.cs": {
-    "mtime": 1792481287.013096,
-    "seen": 1792481390.4111397,
-    "ast_hash": "68a55bcd087f6aa05ccdec019f9953a6",
+    "mtime": 1797932563.2659607,
+    "seen": 1797934114.7991025,
+    "ast_hash": "adf993fd9d4c3be9f9c1a486f577134d",
     "semantic_hash": ""
   },
   "Services/ProductionEngine.cs": {
-    "mtime": 1792481287.015093,
-    "seen": 1792481390.411141,
-    "ast_hash": "8136a30ca18e40c3aa037690cb563394",
+    "mtime": 1797937465.1475997,
+    "seen": 1797940489.1594965,
+    "ast_hash": "c44a0914ae5c67bd0d6e988bab4a399c",
     "semantic_hash": ""
   },
   "Services/ProgramSurface.cs": {
-    "mtime": 1792481287.0170977,
-    "seen": 1792481390.411142,
-    "ast_hash": "b91c730b206ad6a7b8a52e1c1bb297fb",
+    "mtime": 1797940111.0735018,
+    "seen": 1797940489.1595006,
+    "ast_hash": "c74827d1768374abaad813ad8bc0f191",
     "semantic_hash": ""
   },
   "Services/PtzControllerService.cs": {
-    "mtime": 1792481287.0170977,
-    "seen": 1792481390.411143,
-    "ast_hash": "b5e17f4c6fe7729f18bd58d9fb6561f3",
+    "mtime": 1797933310.7113252,
+    "seen": 1797934114.7991211,
+    "ast_hash": "64ed74fc9c936f85656eeda567c93b25",
     "semantic_hash": ""
   },
   "Services/RecordingEngine.cs": {
-    "mtime": 1792481287.0180922,
-    "seen": 1792481390.4111443,
-    "ast_hash": "ad35a30fc8edb28aed254149c4548493",
+    "mtime": 1797939489.159963,
+    "seen": 1797940489.1595054,
+    "ast_hash": "88a11af8e25b836462c69b73b3e8d292",
     "semantic_hash": ""
   },
   "Services/ScreenCaptureService.cs": {
@@ -210,9 +210,9 @@
     "semantic_hash": ""
   },
   "Services/StreamingEngine.cs": {
-    "mtime": 1792481287.0250936,
-    "seen": 1792481390.4111488,
-    "ast_hash": "118a04b73dbc90bbdeb0a1b3cdf66eb7",
+    "mtime": 1797939489.247119,
+    "seen": 1797940489.159519,
+    "ast_hash": "ee40424ff6cbd6053931ae78901230e8",
     "semantic_hash": ""
   },
   "Services/TcpServerService.cs": {
@@ -228,15 +228,15 @@
     "semantic_hash": ""
   },
   "Services/WebServerService.cs": {
-    "mtime": 1792481287.0411031,
-    "seen": 1792481390.411153,
-    "ast_hash": "2a00402ced801dd2ea451e539508c1e0",
+    "mtime": 1797932923.113258,
+    "seen": 1797934114.7991812,
+    "ast_hash": "d9079dc0ceb77c314c63323eac897a3f",
     "semantic_hash": ""
   },
   "Tests/ProductionEngineTests.cs": {
-    "mtime": 1792481287.0421038,
-    "seen": 1792481390.4111543,
-    "ast_hash": "c85a3500525d32bc27722da7d97298fa",
+    "mtime": 1797939755.3191922,
+    "seen": 1797940489.159537,
+    "ast_hash": "29149b3cdc9d0eb008f4ab33e56cb6ed",
     "semantic_hash": ""
   },
   "TitleLibrary/TextBlockDesign.cs": {
@@ -630,15 +630,15 @@
     "semantic_hash": ""
   },
   "Views/InputSettingsWindow.xaml": {
-    "mtime": 1792481287.0611486,
-    "seen": 1792481390.4112349,
-    "ast_hash": "c40bb7ba6badb1f6bfd02411691d2214",
+    "mtime": 1797932782.0116718,
+    "seen": 1797934114.799584,
+    "ast_hash": "6ea7de5ccb535de9c725bd378744b108",
     "semantic_hash": ""
   },
   "Views/InputSettingsWindow.xaml.cs": {
-    "mtime": 1792481287.06215,
-    "seen": 1792481390.4112358,
-    "ast_hash": "eca9fa22b736ef0049c220986aafaa17",
+    "mtime": 1797932798.9641182,
+    "seen": 1797934114.799589,
+    "ast_hash": "4b4e6a3312f23ab1da36d7a1de1508e5",
     "semantic_hash": ""
   },
   "Views/MultiViewWindow.xaml": {
@@ -660,21 +660,21 @@
     "semantic_hash": ""
   },
   "Views/ReplayWindow.xaml.cs": {
-    "mtime": 1792481287.0671475,
-    "seen": 1792481390.4112425,
-    "ast_hash": "8d1d8e185eefe9a31c87da1d7f8a8d10",
+    "mtime": 1797581988.895057,
+    "seen": 1797585042.2402194,
+    "ast_hash": "9676ac37267b8901eee4f7e8d6ef58a9",
     "semantic_hash": ""
   },
   "Views/SettingsWindow.xaml": {
-    "mtime": 1792481287.0681522,
-    "seen": 1792481390.4112434,
-    "ast_hash": "e57c67596da78f217112abc63f77ebbc",
+    "mtime": 1797933393.9132688,
+    "seen": 1797934114.7996495,
+    "ast_hash": "3d8d2d2ad6f5626cf395feadd6a4ed45",
     "semantic_hash": ""
   },
   "Views/SettingsWindow.xaml.cs": {
-    "mtime": 1792481287.0691478,
-    "seen": 1792481390.4112446,
-    "ast_hash": "019cd0fec740c6aec307c972d42caa6b",
+    "mtime": 1797933427.2607644,
+    "seen": 1797934114.799654,
+    "ast_hash": "3a68d9d540771f9b03cf4af3c79265de",
     "semantic_hash": ""
   },
   "Views/VirtualSetEditorWindow.xaml": {
@@ -696,9 +696,9 @@
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1792481286.9920971,
-    "seen": 1792481390.4112496,
-    "ast_hash": "c0a5542ffca4404685773da24db6edd3",
+    "mtime": 1792481507.6314113,
+    "seen": 1797581663.1192968,
+    "ast_hash": "92ba7d9247e82320c61d02c9763ec0f1",
     "semantic_hash": ""
   },
   "VirtualSets/LateNightNews/background.png": {
@@ -858,9 +858,201 @@
     "semantic_hash": ""
   },
   "Openmiks.csproj": {
-    "mtime": 1792240205.8471875,
-    "seen": 1792481390.4111288,
-    "ast_hash": "2dfb18a001497eae69710583586ebe9c",
+    "mtime": 1797932216.9358487,
+    "seen": 1797934114.7990172,
+    "ast_hash": "9128dc5516c22791fe70e2ca468d39d9",
+    "semantic_hash": ""
+  },
+  "Services/FramePump.cs": {
+    "mtime": 1797939887.9594698,
+    "seen": 1797940489.159474,
+    "ast_hash": "e9ae010dd86d57c22e083b54f4df0f5e",
+    "semantic_hash": ""
+  },
+  "Tests/StreamingEngineTests.cs": {
+    "mtime": 1797939760.7672198,
+    "seen": 1797940489.1595411,
+    "ast_hash": "ca19928ad17f7b99e0dbcf7d4ecaa1fe",
+    "semantic_hash": ""
+  },
+  "Models/MediaClock.cs": {
+    "mtime": 1797932312.574287,
+    "seen": 1797934114.798988,
+    "ast_hash": "d48454a2661a48f640000354c1247d62",
+    "semantic_hash": ""
+  },
+  "Services/ChildProcessJob.cs": {
+    "mtime": 1797582826.1211052,
+    "seen": 1797585042.2396307,
+    "ast_hash": "96b8eb2b515a7ea52a781fd5c5b3ea6b",
+    "semantic_hash": ""
+  },
+  "Services/ProgramAudioMixer.cs": {
+    "mtime": 1797939489.2947109,
+    "seen": 1797940489.1594985,
+    "ast_hash": "6e272982f0702c3b1b51feb3a81fdbd5",
+    "semantic_hash": ""
+  },
+  "Services/StreamEncoder.cs": {
+    "mtime": 1797583971.3748121,
+    "seen": 1797585042.239675,
+    "ast_hash": "071157b44d8fceec81c00a96758698ab",
+    "semantic_hash": ""
+  },
+  "Services/StreamErrorExplainer.cs": {
+    "mtime": 1797584055.3335292,
+    "seen": 1797585042.239678,
+    "ast_hash": "cc910ee2cce17af1ec891966c104499c",
+    "semantic_hash": ""
+  },
+  "Tests/EngineBehaviourTests.cs": {
+    "mtime": 1797583298.5831728,
+    "seen": 1797585042.2396946,
+    "ast_hash": "f9bd87d33be20b9b2585cc5afe1cc136",
+    "semantic_hash": ""
+  },
+  "Services/FfmpegVideoPlayer.cs": {
+    "mtime": 1797941742.0966918,
+    "seen": 1797942387.633559,
+    "ast_hash": "6ff38e9bb2c7106dfd10a18ce78354db",
+    "semantic_hash": ""
+  },
+  "Models/ShortcutBinding.cs": {
+    "mtime": 1797933911.9009814,
+    "seen": 1797934114.798998,
+    "ast_hash": "b09b797a37ce0bfd268683748554f71f",
+    "semantic_hash": ""
+  },
+  "Tests/ShortcutAndApiTests.cs": {
+    "mtime": 1797933974.4535854,
+    "seen": 1797934114.799207,
+    "ast_hash": "cb56e38a76a735a6e0f59c0b5cbe3269",
+    "semantic_hash": ""
+  },
+  "Views/ShortcutsWindow.xaml": {
+    "mtime": 1797934030.74975,
+    "seen": 1797934114.7996578,
+    "ast_hash": "7234dcf0d8a1d1de2e3bf04815e071c5",
+    "semantic_hash": ""
+  },
+  "Views/ShortcutsWindow.xaml.cs": {
+    "mtime": 1797933953.4190514,
+    "seen": 1797934114.7996616,
+    "ast_hash": "fa47bd8f49314a3fc4c939dcc94d7b12",
+    "semantic_hash": ""
+  },
+  "Controls/LayerPanel.cs": {
+    "mtime": 1797932377.300735,
+    "seen": 1797934114.798906,
+    "ast_hash": "9488f05b08824028251029a1113e4a36",
+    "semantic_hash": ""
+  },
+  "Effects/ColourCorrectionEffect.cs": {
+    "mtime": 1797932216.8500469,
+    "seen": 1797934114.798942,
+    "ast_hash": "4dcc33fd165bb6a32d8bb400209aafe2",
+    "semantic_hash": ""
+  },
+  "Models/InputItem.Advanced.cs": {
+    "mtime": 1797937520.517476,
+    "seen": 1797940489.1594143,
+    "ast_hash": "ec2137a24863c1b61406c396b45e1674",
+    "semantic_hash": ""
+  },
+  "Models/InputLayer.cs": {
+    "mtime": 1797932291.6622262,
+    "seen": 1797934114.798983,
+    "ast_hash": "fdee87181c80649b6d30aa39311fe6de",
+    "semantic_hash": ""
+  },
+  "Services/AudioProcessing.cs": {
+    "mtime": 1797932506.2737138,
+    "seen": 1797934114.7990313,
+    "ast_hash": "a44726359884dc2e137dd0018d90c878",
+    "semantic_hash": ""
+  },
+  "Services/ControlSurfaceInput.cs": {
+    "mtime": 1797933901.0866778,
+    "seen": 1797934114.79905,
+    "ast_hash": "e64da4c5587cb1b8eb321f773653ff79",
+    "semantic_hash": ""
+  },
+  "Services/MultiCorderEngine.cs": {
+    "mtime": 1797932967.7728817,
+    "seen": 1797934114.7990756,
+    "ast_hash": "355e05d0029a3d2a061cb0f49b9661c4",
+    "semantic_hash": ""
+  },
+  "Services/NdiOutput.cs": {
+    "mtime": 1797933361.2872071,
+    "seen": 1797934114.7990844,
+    "ast_hash": "eaa3f2b9a57c98d1ef657e38d46a7656",
+    "semantic_hash": ""
+  },
+  "Services/PresetInputFields.cs": {
+    "mtime": 1797932563.1167588,
+    "seen": 1797934114.7990983,
+    "ast_hash": "fea76e7b3696b1cbdff0115fe2dc1ee6",
+    "semantic_hash": ""
+  },
+  "Tests/IoTests.cs": {
+    "mtime": 1797933806.6392848,
+    "seen": 1797934114.7991915,
+    "ast_hash": "1afdd03067d3bbd792462a3b4799fe91",
+    "semantic_hash": ""
+  },
+  "Tests/MultiCorderTests.cs": {
+    "mtime": 1797939665.63747,
+    "seen": 1797940489.1595352,
+    "ast_hash": "69ee882f178368b892ca934e4015702b",
+    "semantic_hash": ""
+  },
+  "Tests/VmixFeatureTests.cs": {
+    "mtime": 1797941753.1874652,
+    "seen": 1797942387.6336236,
+    "ast_hash": "43cc9d57bf817e2a6048bfcfc17a78b6",
+    "semantic_hash": ""
+  },
+  "Views/InputAdvancedWindow.xaml": {
+    "mtime": 1797932765.1735382,
+    "seen": 1797934114.7995625,
+    "ast_hash": "2540a993c3d78f2112e0ea582010202b",
+    "semantic_hash": ""
+  },
+  "Views/InputAdvancedWindow.xaml.cs": {
+    "mtime": 1797932781.9575646,
+    "seen": 1797934114.7995696,
+    "ast_hash": "6aebabe5896fa02322a4c91ac16d6c56",
+    "semantic_hash": ""
+  },
+  "Views/MultiCorderWindow.xaml": {
+    "mtime": 1797933018.020731,
+    "seen": 1797934114.7995927,
+    "ast_hash": "0b591d0e7ad9eb934320fb7261aa097b",
+    "semantic_hash": ""
+  },
+  "Views/MultiCorderWindow.xaml.cs": {
+    "mtime": 1797933018.068345,
+    "seen": 1797934114.7996166,
+    "ast_hash": "84bf00ae4a4fe86f41f1cfa3416f5e03",
+    "semantic_hash": ""
+  },
+  "Controls/AspectBox.cs": {
+    "mtime": 1797934966.7567408,
+    "seen": 1797940489.1593764,
+    "ast_hash": "308e8f7f44d7fa762688a182f916195e",
+    "semantic_hash": ""
+  },
+  "Services/ProcessStderr.cs": {
+    "mtime": 1797938961.7459667,
+    "seen": 1797940489.1594944,
+    "ast_hash": "7f7c7e718f889f3ef5f624f9a7835379",
+    "semantic_hash": ""
+  },
+  "Tests/UiPerfProbe.cs": {
+    "mtime": 1797942083.5064988,
+    "seen": 1797942387.6336217,
+    "ast_hash": "d7a455174ed7087bd2fbd5e46ef01681",
     "semantic_hash": ""
   }
 }

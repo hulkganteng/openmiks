@@ -52,6 +52,7 @@ namespace Openmiks.Services
                     CreateNoWindow = true
                 };
                 _proc = Process.Start(psi);
+                ChildProcessJob.Add(_proc);
                 if (_proc == null) { LastError = "Process start failed."; return false; }
 
                 DeviceName = deviceName;
