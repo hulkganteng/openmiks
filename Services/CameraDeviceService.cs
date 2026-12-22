@@ -39,6 +39,7 @@ namespace Openmiks.Services
                     CreateNoWindow = true
                 };
                 using var p = Process.Start(psi);
+                ChildProcessJob.Add(p);
                 if (p == null) return found;
                 string stderr = p.StandardError.ReadToEnd();
                 p.WaitForExit(5000);

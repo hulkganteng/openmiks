@@ -108,6 +108,8 @@ namespace Openmiks.Tests
             Debug.Assert(rec.IsRecording, "Recording state must be true");
             string recordedPath = rec.Stop();
             Debug.Assert(!rec.IsRecording, "Recording state must stop");
+            // Stop returns at once; ffmpeg closes the file in the background.
+            Debug.Assert(rec.Finishing.Wait(TimeSpan.FromSeconds(30)), "Stopped recording must finish its file");
             Debug.Assert(File.Exists(recordedPath), "Recorded video container file must exist on disk");
             Debug.Assert(new FileInfo(recordedPath).Length > 0, "Recorded file must contain bytes");
             try { File.Delete(recordedPath); Directory.Delete(tempRecDir); } catch { }
@@ -395,6 +397,8 @@ namespace Openmiks.Tests
             Thread.Sleep(1500);
             long framesPumped = synth.FramesServed;
             string progFile = progRec.Stop();
+            bool progFinished = progRec.Finishing.Wait(TimeSpan.FromSeconds(30)); // Stop returns at once
+            Debug.Assert(progFinished, "Stopped program recording must finish its file");
             Debug.Assert(framesPumped > 0, "Recorder must pull frames from the frame source");
             Debug.Assert(File.Exists(progFile), "Program-surface recording must produce a file");
             long progBytes = progFile.Length > 0 ? new FileInfo(progFile).Length : 0;

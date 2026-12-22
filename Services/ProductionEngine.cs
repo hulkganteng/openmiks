@@ -49,7 +49,27 @@ namespace Openmiks.Services
         public VMixConfiguration Configuration { get; set; } = VMixConfiguration.Load();
         public RecordingEngine Recording { get; } = new();
         public StreamingEngine Streaming { get; } = new();
+
+        // Raised with ffmpeg's reason when a stream cannot start or drops while live.
+        public event Action<string>? StreamFailed;
+        public event Action<string>? RecordFailed;
         public InstantReplayEngine Replay { get; } = new();
+        public MultiCorderEngine MultiCorder { get; }
+        public NdiOutput NdiOut { get; } = new();
+
+        // Starts or stops NDI output to match Settings; call after ProgramFrames is set or
+        // the settings change. Returns the reason when it cannot run.
+        public string? ApplyNdiOutput()
+        {
+            if (!Configuration.EnableNdi || ProgramFrames == null)
+            {
+                NdiOut.Stop();
+                return null;
+            }
+            if (NdiOut.IsRunning && NdiOut.SourceName == Configuration.NdiOutputName.Trim()) return null;
+            return NdiOut.Start(Configuration.NdiOutputName, ProgramFrames, OutputFps) ? null : NdiOut.LastError;
+        }
+        public event Action<string>? MultiCorderFailed;
 
         public string RecordFileSize => Recording.FileSizeFormatted;
         public int StreamBitrateKbps => (int)Streaming.CurrentBitrateKbps;
@@ -59,6 +79,7 @@ namespace Openmiks.Services
         private readonly DispatcherTimer _transitionTimer;
         private readonly DispatcherTimer _desktopCaptureTimer;
         private readonly List<CameraCaptureService> _startedCameras = new();
+        private readonly List<FfmpegVideoPlayer> _startedVideoDecoders = new();
         private readonly List<AudioMeterService> _startedAudioInputs = new();
         private DateTime _transitionStartTime;
 
@@ -238,6 +259,9 @@ namespace Openmiks.Services
         // Program output surface supplied by the shell; when null, record/stream fall back to
         // grabbing the desktop.
         public IFrameSource? ProgramFrames { get; set; }
+
+        // Grabs a fresh Program frame now (the UI only grabs continuously while live).
+        public Action? RefreshProgramFrame { get; set; }
         public ObservableCollection<StingerTransition> Stingers { get; } = new();
 
         public bool IsTransitioning
@@ -370,6 +394,7 @@ namespace Openmiks.Services
         public ProductionEngine()
         {
             Api = new VMixApiService(this);
+            MultiCorder = new MultiCorderEngine(() => new FfmpegIsoRecorder(() => Configuration, () => OutputFps));
             StreamDeckTally = new StreamDeckAndTallyService(this, Api);
             FilteredInputs = CollectionViewSource.GetDefaultView(Inputs);
             FilteredInputs.Filter = FilterByCategory;
@@ -393,9 +418,36 @@ namespace Openmiks.Services
                 {
                     PreparePlayout(added);
                 }
+                DropReferencesToRemovedInputs();
                 SyncCameraCaptures();
+                // A layer's input may have just appeared or gone: let displays re-resolve.
+                foreach (var withLayers in Inputs.Where(i => i.HasLayers)) withLayers.NotifyLayersChanged();
             };
             SyncCameraCaptures();
+            InputItem.LookupByKey = key => Inputs.FirstOrDefault(i => string.Equals(i.Key, key, StringComparison.OrdinalIgnoreCase));
+            InputItem.IsLayerSource = item => Inputs.Any(host => host.HasLayers && host.Layers.Any(l =>
+                l.IsUsed && string.Equals(l.InputKey, item.Key, StringComparison.OrdinalIgnoreCase)));
+        }
+
+        // Closing an input (or New Preset's Clear) must not leave it on air: Program, Preview,
+        // the transition target and overlays would keep showing and playing a deleted input.
+        private void DropReferencesToRemovedInputs()
+        {
+            bool Gone(InputItem? x) => x != null && !Inputs.Contains(x);
+
+            if (Gone(TransitionTargetInput) || (IsTransitioning && (Gone(ProgramInput) || Gone(PreviewInput))))
+            {
+                _transitionTimer.Stop();
+                IsTransitioning = false;
+                TransitionTargetInput = null;
+                TransitionProgress = 0.0;
+            }
+            if (ProgramInput == null || Gone(ProgramInput)) ProgramInput = Inputs.FirstOrDefault(x => x != PreviewInput) ?? Inputs.FirstOrDefault();
+            if (PreviewInput == null || Gone(PreviewInput)) PreviewInput = Inputs.FirstOrDefault(x => x != ProgramInput) ?? Inputs.FirstOrDefault();
+            for (int ch = 1; ch <= 8; ch++)
+            {
+                if (Gone(GetOverlay(ch))) SetOverlay(ch, null);
+            }
         }
 
         // Opens a real DirectShow graph per camera input through ffmpeg and closes the ones
@@ -410,7 +462,7 @@ namespace Openmiks.Services
                 inp.Capture?.Dispose();
                 inp.Capture = null;
 
-                var svc = new CameraCaptureService();
+                var svc = new CameraCaptureService { NeedsFullRate = inp.NeedsFullRateVideo };
                 var (w, h) = ParseResolution(inp.CameraResolution);
                 if (svc.Start(inp.CameraDeviceName, w, h, ParseFps(inp.CameraFps)))
                 {
@@ -463,13 +515,33 @@ namespace Openmiks.Services
                 }
             }
 
+            // Dispose FFmpeg video decoders for any removed inputs
+            for (int i = _startedVideoDecoders.Count - 1; i >= 0; i--)
+            {
+                if (!Inputs.Any(x => ReferenceEquals(x.VideoDecoder, _startedVideoDecoders[i])))
+                {
+                    _startedVideoDecoders[i].Dispose();
+                    _startedVideoDecoders.RemoveAt(i);
+                }
+            }
+            foreach (var inp in Inputs)
+            {
+                if (inp.VideoDecoder != null && !_startedVideoDecoders.Contains(inp.VideoDecoder))
+                {
+                    _startedVideoDecoders.Add(inp.VideoDecoder);
+                }
+            }
+
             bool anyCapture = Inputs.Any(x => x.Capture is { IsRunning: true });
             // Master Audio Meter: use configured MicAuxDevice1 from Settings if specified,
             // otherwise fallback to auto-detected default Realtek/Microphone.
-            string preferredMic = !string.IsNullOrWhiteSpace(Configuration.MicAuxDevice1)
-                ? Configuration.MicAuxDevice1
-                : string.Empty;
+            // "auto" follows Windows' default mic, the same device the stream mix uses.
+            string preferredMic = Configuration.MicAuxDevice1 == VMixConfiguration.AutoMic
+                ? ProgramAudioMixer.DefaultCaptureDeviceName() ?? string.Empty
+                : Configuration.MicAuxDevice1 ?? string.Empty;
 
+            // Restart only for a device DirectShow can actually open, or this would retry forever.
+            if (!string.IsNullOrEmpty(preferredMic) && !CameraDeviceService.AudioDevices.Contains(preferredMic)) preferredMic = string.Empty;
             if (!AudioMeter.IsRunning || (!string.IsNullOrEmpty(preferredMic) && AudioMeter.DeviceName != preferredMic))
             {
                 var audioDevs = CameraDeviceService.AudioDevices;
@@ -641,12 +713,26 @@ namespace Openmiks.Services
         {
             if (IsRecording) RecordDuration = Recording.Duration;
             if (IsStreaming) StreamDuration = Streaming.Duration;
+            // ffmpeg died (server refused key, network dropped): drop the ON AIR state.
+            if (IsStreaming && Streaming.Status == StreamStatus.Error)
+            {
+                Streaming.Stop();
+                IsStreaming = false;
+                StreamDuration = TimeSpan.Zero;
+                StreamFailed?.Invoke(Streaming.FriendlyError);
+            }
 
             // Real capture levels when a DirectShow audio device is attached, jitter metrics otherwise.
             // ponytail: jitter fallback only for demo inputs (colour bars/clock) with no audio device; drop it once every bus has a real meter.
             bool liveMeters = AudioMeter.IsRunning;
             double baseMaster = MasterMuted ? 0.0 : (MasterVolume / 100.0);
-            if (liveMeters)
+            if (Streaming.HasAudio && Streaming.IsActive)
+            {
+                // The exact mix being sent (already includes the Master fader).
+                MasterLevelL = Math.Clamp(Streaming.AudioLevelL, 0.0, 1.0);
+                MasterLevelR = Math.Clamp(Streaming.AudioLevelR, 0.0, 1.0);
+            }
+            else if (liveMeters)
             {
                 MasterLevelL = Math.Clamp(AudioMeter.LevelL * baseMaster, 0.0, 1.0);
                 MasterLevelR = Math.Clamp(AudioMeter.LevelR * baseMaster, 0.0, 1.0);
@@ -729,7 +815,8 @@ namespace Openmiks.Services
             if (PreviewInput == null || ProgramInput == null || IsTransitioning) return;
 
             CurrentTransition = effect;
-            int dur = durationMs > 0 ? durationMs : TransitionDurationMs;
+            // The API's Duration= (and stingers/scripts) must not be overridden by the UI value.
+            _activeTransitionMs = Math.Max(1, durationMs > 0 ? durationMs : TransitionDurationMs);
             TransitionTargetInput = PreviewInput;
             TransitionProgress = 0.0;
             IsTransitioning = true;
@@ -737,10 +824,12 @@ namespace Openmiks.Services
             _transitionTimer.Start();
         }
 
+        private int _activeTransitionMs = 1000;
+
         private void OnTransitionTick(object? sender, EventArgs e)
         {
             double elapsed = (DateTime.UtcNow - _transitionStartTime).TotalMilliseconds;
-            double progress = elapsed / TransitionDurationMs;
+            double progress = elapsed / _activeTransitionMs;
 
             if (progress >= 1.0)
             {
@@ -748,10 +837,12 @@ namespace Openmiks.Services
                 TransitionProgress = 1.0;
                 IsTransitioning = false;
 
-                // Complete swap
-                var temp = ProgramInput;
-                ProgramInput = PreviewInput;
-                PreviewInput = temp;
+                // Swap to the input the transition started with, even if Preview was changed
+                // mid-transition (clicking another input must not change what goes on air).
+                var incoming = TransitionTargetInput ?? PreviewInput;
+                var outgoing = ProgramInput;
+                ProgramInput = incoming;
+                PreviewInput = outgoing;
                 TransitionProgress = 0.0;
                 TransitionTargetInput = null;
                 Automation.FireTrigger("OnTransitionComplete", ExecuteApiFunction);
@@ -762,21 +853,33 @@ namespace Openmiks.Services
             }
         }
 
-        public void SetTBar(double progress)
+        // After a T-bar completes at the top, the bar stays there; like vMix, the next pull goes
+        // top -> bottom, so the raw value is read inverted until it completes again.
+        private bool _tbarInverted;
+
+        // physicalBar: the on-screen slider, which stays where it was left. API callers
+        // (SetFader 0-255) always pull 0 -> max, so they are never inverted.
+        public void SetTBar(double progress, bool physicalBar = false)
         {
             if (IsTransitioning)
             {
                 _transitionTimer.Stop();
                 IsTransitioning = false;
+                TransitionTargetInput = null;
             }
 
-            TransitionProgress = Math.Clamp(progress, 0.0, 1.0);
-            if (TransitionProgress >= 1.0)
+            double raw = Math.Clamp(progress, 0.0, 1.0);
+            bool inverted = physicalBar && _tbarInverted;
+            double effective = inverted ? 1.0 - raw : raw;
+            TransitionProgress = effective;
+            if (effective >= 1.0)
             {
                 var temp = ProgramInput;
                 ProgramInput = PreviewInput;
                 PreviewInput = temp;
                 TransitionProgress = 0.0;
+                if (physicalBar) _tbarInverted = !_tbarInverted;
+                Automation.FireTrigger("OnTransitionComplete", ExecuteApiFunction);
             }
         }
 
@@ -804,6 +907,168 @@ namespace Openmiks.Services
             Cut();
         }
 
+        // PTZ: the camera is the Input's PTZ address (vMix style, Value = speed 0..1), or, for
+        // older callers, Value itself is the address. Preset number comes from Preset= or Value.
+        private void RunPtz(string fn, InputItem? input, string value, Dictionary<string, string> args)
+        {
+            bool valueIsAddress = !string.IsNullOrWhiteSpace(value) && !TryNumber(value, out _);
+            string address = valueIsAddress ? value : input?.PtzIpAddress ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(address)) return;
+            double speed01 = !valueIsAddress && TryNumber(value, out double v) ? Math.Clamp(v, 0, 1) : 0.5;
+            int panSpeed = Math.Max(1, (int)Math.Round(speed01 * 24));
+            int zoomSpeed = (int)Math.Round(speed01 * 7);
+            int preset = int.TryParse(args.GetValueOrDefault("Preset"), out int p) ? p
+                       : !valueIsAddress && int.TryParse(value, out int pv) ? pv : 1;
+
+            _ = fn switch
+            {
+                "ptzleft" or "ptzmoveleft" => PtzControllerService.PanLeftAsync(address, panSpeed),
+                "ptzright" or "ptzmoveright" => PtzControllerService.PanRightAsync(address, panSpeed),
+                "ptzup" or "ptzmoveup" => PtzControllerService.TiltUpAsync(address, panSpeed),
+                "ptzdown" or "ptzmovedown" => PtzControllerService.TiltDownAsync(address, panSpeed),
+                "ptzstop" or "ptzmovestop" => PtzControllerService.StopPanTiltAsync(address),
+                "ptzzoomin" => PtzControllerService.ZoomInAsync(address, zoomSpeed),
+                "ptzzoomout" => PtzControllerService.ZoomOutAsync(address, zoomSpeed),
+                "ptzzoomstop" => PtzControllerService.ZoomStopAsync(address),
+                "ptzfocusauto" => PtzControllerService.FocusAutoAsync(address),
+                "ptzfocusmanual" => PtzControllerService.FocusManualAsync(address),
+                "ptzfocusnear" => PtzControllerService.FocusNearAsync(address),
+                "ptzfocusfar" => PtzControllerService.FocusFarAsync(address),
+                "ptzfocusstop" => PtzControllerService.FocusStopAsync(address),
+                "ptzrecallpreset" or "ptzmovetopreset" => PtzControllerService.RecallPresetAsync(address, preset),
+                "ptzstorepreset" => PtzControllerService.StorePresetAsync(address, preset),
+                _ => Task.CompletedTask,
+            };
+        }
+
+        private static bool TryNumber(string s, out double d) =>
+            double.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out d);
+
+        private static int FirstInt(string s) =>
+            int.TryParse(s.Split(',')[0].Trim(), out int i) ? i : 0;
+
+        // "A", "M,A", "AB" -> bus letters.
+        private static IEnumerable<char> Busses(string s) =>
+            s.ToUpperInvariant().Where(c => c is 'M' or (>= 'A' and <= 'G')).Distinct();
+
+        private static bool TryDuration(string s, out TimeSpan span)
+        {
+            if (TimeSpan.TryParseExact(s.Trim(), new[] { @"hh\:mm\:ss", @"h\:mm\:ss", @"mm\:ss", @"m\:ss" },
+                                       System.Globalization.CultureInfo.InvariantCulture, out span)) return true;
+            if (TryNumber(s, out double seconds) && seconds >= 0) { span = TimeSpan.FromSeconds(seconds); return true; }
+            span = TimeSpan.Zero;
+            return false;
+        }
+
+        // vMix SetLayer: "index,input" puts an input on that layer; "index" alone clears it.
+        public bool SetLayer(InputItem host, string value)
+        {
+            var parts = value.Split(',', 2);
+            var layer = host.GetLayer(FirstInt(parts[0]));
+            if (layer == null) return false;
+            if (parts.Length < 2 || string.IsNullOrWhiteSpace(parts[1]))
+            {
+                layer.InputKey = string.Empty;
+                return true;
+            }
+            var source = ResolveInput(parts[1]);
+            if (source == null || ReferenceEquals(source, host)) return false;
+            layer.InputKey = source.Key;
+            layer.IsOn = true;
+            return true;
+        }
+
+        public bool SetLayerPosition(InputItem host, string value)
+        {
+            var parts = value.Split(',');
+            var layer = host.GetLayer(FirstInt(parts[0]));
+            if (layer == null || parts.Length < 2) return false;
+            if (parts.Length == 2) return layer.ApplyPreset(parts[1].Trim());
+            if (parts.Length == 5 && TryNumber(parts[1], out double x) && TryNumber(parts[2], out double y)
+                && TryNumber(parts[3], out double w) && TryNumber(parts[4], out double h))
+            {
+                layer.SetRect(x, y, w, h);
+                return true;
+            }
+            return false;
+        }
+
+        // vMix's Input= parameter: input number, then key, then title (case-insensitive).
+        public InputItem? ResolveInput(string? reference)
+        {
+            if (string.IsNullOrWhiteSpace(reference)) return null;
+            string r = reference.Trim();
+            if (int.TryParse(r, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int number))
+            {
+                var byNumber = Inputs.FirstOrDefault(x => x.Number == number);
+                if (byNumber != null) return byNumber;
+            }
+            return Inputs.FirstOrDefault(x => string.Equals(x.Key, r, StringComparison.OrdinalIgnoreCase))
+                ?? Inputs.FirstOrDefault(x => string.Equals(x.Title, r, StringComparison.OrdinalIgnoreCase));
+        }
+
+        // PreviewInputNext / PreviewInputPrevious, in input-number order, wrapping at the ends.
+        private void StepPreview(int direction)
+        {
+            var ordered = Inputs.OrderBy(x => x.Number).ToList();
+            if (ordered.Count == 0) return;
+            int i = PreviewInput == null ? -1 : ordered.IndexOf(PreviewInput);
+            int next = i < 0 ? (direction > 0 ? 0 : ordered.Count - 1)
+                             : ((i + direction) % ordered.Count + ordered.Count) % ordered.Count;
+            PreviewInput = ordered[next];
+        }
+
+        // Inputs ticked in the MultiCorder window, or every input with live video when none are.
+        public IReadOnlyList<InputItem> MultiCorderInputs()
+        {
+            var keys = Configuration.MultiCorderInputKeys;
+            return keys.Count > 0
+                ? Inputs.Where(i => keys.Contains(i.Key, StringComparer.OrdinalIgnoreCase)).ToList()
+                : Inputs.Where(InputFrameSource.CanRecord).ToList();
+        }
+
+        public int StartMultiCorder()
+        {
+            int started = MultiCorder.Start(MultiCorderInputs());
+            if (MultiCorder.Warnings.Count > 0) MultiCorderFailed?.Invoke(string.Join("\n", MultiCorder.Warnings));
+            return started;
+        }
+
+        public static string SnapshotFileName(DateTime when) =>
+            $"Snapshot {when:yyyy-MM-dd HH-mm-ss-fff}.png";
+
+        public event Action<string>? SnapshotSaved;
+
+        // vMix Snapshot: the current Program frame as a PNG. Returns the file written, or null
+        // when there is no frame yet or the file cannot be written.
+        public string? SaveSnapshot(string? path = null)
+        {
+            try { RefreshProgramFrame?.Invoke(); } catch { /* fall back to the last frame */ }
+            if (ProgramFrames == null || !ProgramFrames.TryGetFrame(out byte[] buffer, out int w, out int h)
+                || w <= 0 || h <= 0 || buffer.Length < w * h * 4)
+            {
+                return null;
+            }
+            try
+            {
+                path ??= Path.Combine(Configuration.ResolveSnapshotFolder(), SnapshotFileName(DateTime.Now));
+                string? dir = Path.GetDirectoryName(Path.GetFullPath(path));
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+                var bmp = System.Windows.Media.Imaging.BitmapSource.Create(
+                    w, h, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null, buffer, w * 4);
+                var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+                using (var fs = File.Create(path)) encoder.Save(fs);
+                SnapshotSaved?.Invoke(path);
+                return path;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         // Single entry point every surface (UI, HTTP, TCP, scripts, triggers) routes through, so
         // automation added here works identically for Stream Deck/Companion callers.
         public void ExecuteApiFunction(string function, string parameters = "")
@@ -815,7 +1080,16 @@ namespace Openmiks.Services
                 if (eq > 0) args[Uri.UnescapeDataString(kv[..eq])] = Uri.UnescapeDataString(kv[(eq + 1)..]);
             }
 
-            int input = args.TryGetValue("Input", out string? inStr) && int.TryParse(inStr, out int n) ? n : 0;
+            // vMix accepts Input as a number, the input's key or its title.
+            int input = 0;
+            if (args.TryGetValue("Input", out string? inStr) && !string.IsNullOrWhiteSpace(inStr))
+            {
+                var resolved = ResolveInput(inStr);
+                if (resolved != null) input = resolved.Number;
+                else if (int.TryParse(inStr, out int n)) input = n;
+                else return; // named an input that does not exist: do nothing rather than act on "no input"
+            }
+            InputItem? inputItem = input > 0 ? Inputs.FirstOrDefault(x => x.Number == input) : null;
             int duration = args.TryGetValue("Duration", out string? dStr) && int.TryParse(dStr, out int d) ? d : 0;
             string value = args.TryGetValue("Value", out string? v) ? v
                          : args.TryGetValue("Name", out string? nm) ? nm : string.Empty;
@@ -864,15 +1138,117 @@ namespace Openmiks.Services
                 case "startstoprecord": ToggleRecord(); break;
                 case "startstopstreaming": ToggleStream(); break;
                 case "fadetoblack": ToggleFTB(); break;
-                case "settbar":
-                    if (args.TryGetValue("Value", out string? tbarStr) && double.TryParse(tbarStr, out double tbar))
+                case "overlayinput5in": OverlayIn(5, input > 0 ? input : null); break;
+                case "overlayinput6in": OverlayIn(6, input > 0 ? input : null); break;
+                case "overlayinput7in": OverlayIn(7, input > 0 ? input : null); break;
+                case "overlayinput8in": OverlayIn(8, input > 0 ? input : null); break;
+                case "overlayinput5out":
+                case "overlayinput5off": OverlayOut(5); break;
+                case "overlayinput6out":
+                case "overlayinput6off": OverlayOut(6); break;
+                case "overlayinput7out":
+                case "overlayinput7off": OverlayOut(7); break;
+                case "overlayinput8out":
+                case "overlayinput8off": OverlayOut(8); break;
+                case "previewinputnext": StepPreview(+1); break;
+                case "previewinputprevious": StepPreview(-1); break;
+                case "play": if (inputItem != null) inputItem.IsPlaying = true; break;
+                case "pause": if (inputItem != null) inputItem.IsPlaying = false; break;
+                case "playpause": if (inputItem != null) inputItem.IsPlaying = !inputItem.IsPlaying; break;
+                case "restart": inputItem?.RestartMedia(); break;
+                case "loopon": if (inputItem != null) inputItem.IsLoop = true; break;
+                case "loopoff": if (inputItem != null) inputItem.IsLoop = false; break;
+                case "audio": if (inputItem != null) inputItem.IsMuted = !inputItem.IsMuted; break;
+                case "masteraudio": MasterMuted = !MasterMuted; break;
+                case "masteraudioon": MasterMuted = false; break;
+                case "masteraudiooff": MasterMuted = true; break;
+                case "startrecording": if (!IsRecording) ToggleRecord(); break;
+                case "stoprecording": if (IsRecording) ToggleRecord(); break;
+                case "startstoprecording": ToggleRecord(); break;
+                case "startstreaming": if (!IsStreaming) ToggleStream(); break;
+                case "stopstreaming": if (IsStreaming) ToggleStream(); break;
+                case "snapshot": SaveSnapshot(string.IsNullOrWhiteSpace(value) ? null : value); break;
+                case "startmulticorder": if (!MultiCorder.IsRecording) StartMultiCorder(); break;
+                case "stopmulticorder": MultiCorder.Stop(); break;
+                case "startstopmulticorder": if (MultiCorder.IsRecording) MultiCorder.Stop(); else StartMultiCorder(); break;
+
+                // Layers (vMix MultiView overlays). Value = "index" or "index,input".
+                case "setlayer":
+                case "setmultiviewoverlay":
+                    if (inputItem != null) SetLayer(inputItem, value);
+                    break;
+                case "layeron":
+                case "multiviewoverlayon":
+                    if (inputItem?.GetLayer(FirstInt(value)) is { } lOn) lOn.IsOn = true;
+                    break;
+                case "layeroff":
+                case "multiviewoverlayoff":
+                    if (inputItem?.GetLayer(FirstInt(value)) is { } lOff) lOff.IsOn = false;
+                    break;
+                case "layer":
+                case "multiviewoverlay":
+                    if (inputItem?.GetLayer(FirstInt(value)) is { } lT) lT.IsOn = !lT.IsOn;
+                    break;
+                case "setlayerposition": // Openmiks: Value = "index,PresetName" or "index,x,y,w,h" (fractions)
+                    if (inputItem != null) SetLayerPosition(inputItem, value);
+                    break;
+
+                // Colour correction. Value is a number (invariant culture).
+                case "setccbrightness": if (inputItem != null && TryNumber(value, out double cb)) inputItem.CcBrightness = cb; break;
+                case "setcccontrast": if (inputItem != null && TryNumber(value, out double cc)) inputItem.CcContrast = cc; break;
+                case "setccsaturation": if (inputItem != null && TryNumber(value, out double cs)) inputItem.CcSaturation = cs; break;
+                case "setcchue": if (inputItem != null && TryNumber(value, out double ch)) inputItem.CcHue = ch; break;
+                case "setccgamma": if (inputItem != null && TryNumber(value, out double cg)) inputItem.CcGamma = cg; break;
+                case "resetcc": inputItem?.ResetColourCorrection(); break;
+
+                // Audio processing and routing.
+                case "setgain": if (inputItem != null && TryNumber(value, out double gain)) inputItem.GainDb = gain; break;
+                case "setaudiodelay": if (inputItem != null && TryNumber(value, out double delay)) inputItem.AudioDelayMs = delay; break;
+                case "audiobuson": if (inputItem != null) foreach (char bus in Busses(value)) inputItem.SetBus(bus, true); break;
+                case "audiobusoff": if (inputItem != null) foreach (char bus in Busses(value)) inputItem.SetBus(bus, false); break;
+                case "audioauto": if (inputItem != null) inputItem.AudioFollowsVideo = !inputItem.AudioFollowsVideo; break;
+                case "audioautoon": if (inputItem != null) inputItem.AudioFollowsVideo = true; break;
+                case "audioautooff": if (inputItem != null) inputItem.AudioFollowsVideo = false; break;
+
+                // Titles.
+                case "settext":
+                    inputItem?.SetTitleText(args.GetValueOrDefault("SelectedName"), args.GetValueOrDefault("Value") ?? string.Empty);
+                    break;
+
+                // Media position and marks. SetPosition Value is milliseconds.
+                case "setposition":
+                    if (inputItem != null && TryNumber(value, out double ms)) inputItem.Clock.Seek(TimeSpan.FromMilliseconds(ms));
+                    break;
+                case "markin": if (inputItem != null) inputItem.MarkIn = inputItem.CurrentMediaPosition(); break;
+                case "markout": if (inputItem != null) inputItem.MarkOut = inputItem.CurrentMediaPosition(); break;
+                case "markreset": if (inputItem != null) { inputItem.MarkIn = null; inputItem.MarkOut = null; } break;
+
+                // Countdown / stopwatch on Clock inputs. SetCountdown Value = "hh:mm:ss" or seconds.
+                case "startcountdown": inputItem?.StartTimer(); break;
+                case "pausecountdown": inputItem?.PauseTimer(); break;
+                case "stopcountdown": inputItem?.StopTimer(); break;
+                case "setcountdown":
+                    if (inputItem != null && TryDuration(value, out TimeSpan span))
                     {
-                        if (tbar > 1.0) tbar /= 255.0;
+                        inputItem.CountdownDuration = span;
+                        if (inputItem.ClockMode == ClockMode.TimeOfDay) inputItem.ClockMode = ClockMode.Countdown;
+                    }
+                    break;
+                case "setfader":
+                case "settbar":
+                    // Invariant: on an Indonesian Windows "0.5" would otherwise parse as 5.
+                    if (args.TryGetValue("Value", out string? tbarStr)
+                        && double.TryParse(tbarStr, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double tbar))
+                    {
+                        // vMix SetFader is always 0-255 (Value=1 is not "complete").
+                        if (tbar > 1.0 || function.Equals("setfader", StringComparison.OrdinalIgnoreCase)) tbar /= 255.0;
                         SetTBar(tbar);
                     }
                     break;
                 case "setvolume":
-                    if (input > 0 && args.TryGetValue("Volume", out string? volStr) && double.TryParse(volStr, out double vol))
+                    // vMix sends Value=0..100; Volume= is kept for older Openmiks callers.
+                    if (input > 0 && (args.TryGetValue("Value", out string? volStr) || args.TryGetValue("Volume", out volStr))
+                        && double.TryParse(volStr, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double vol))
                     {
                         var target = Inputs.FirstOrDefault(x => x.Number == input);
                         if (target != null) target.Volume = vol;
@@ -892,36 +1268,12 @@ namespace Openmiks.Services
                     var preset = vs?.CameraPresets.FirstOrDefault(p => p.Name.Equals(value, StringComparison.OrdinalIgnoreCase));
                     if (vs != null && preset != null) vs.CurrentPreset = preset;
                     break;
-                case "ptzleft":
-                    if (!string.IsNullOrWhiteSpace(value)) _ = PtzControllerService.PanLeftAsync(value);
-                    break;
-                case "ptzright":
-                    if (!string.IsNullOrWhiteSpace(value)) _ = PtzControllerService.PanRightAsync(value);
-                    break;
-                case "ptzup":
-                    if (!string.IsNullOrWhiteSpace(value)) _ = PtzControllerService.TiltUpAsync(value);
-                    break;
-                case "ptzdown":
-                    if (!string.IsNullOrWhiteSpace(value)) _ = PtzControllerService.TiltDownAsync(value);
-                    break;
-                case "ptzstop":
-                    if (!string.IsNullOrWhiteSpace(value)) _ = PtzControllerService.StopPanTiltAsync(value);
-                    break;
-                case "ptzzoomin":
-                    if (!string.IsNullOrWhiteSpace(value)) _ = PtzControllerService.ZoomInAsync(value);
-                    break;
-                case "ptzzoomout":
-                    if (!string.IsNullOrWhiteSpace(value)) _ = PtzControllerService.ZoomOutAsync(value);
-                    break;
-                case "ptzfocusauto":
-                    if (!string.IsNullOrWhiteSpace(value)) _ = PtzControllerService.FocusAutoAsync(value);
-                    break;
-                case "ptzfocusmanual":
-                    if (!string.IsNullOrWhiteSpace(value)) _ = PtzControllerService.FocusManualAsync(value);
-                    break;
-                case "ptzrecallpreset":
-                    if (!string.IsNullOrWhiteSpace(value) && int.TryParse(args.GetValueOrDefault("Preset", "1"), out int prId))
-                        _ = PtzControllerService.RecallPresetAsync(value, prId);
+                case "ptzleft": case "ptzright": case "ptzup": case "ptzdown": case "ptzstop":
+                case "ptzmoveleft": case "ptzmoveright": case "ptzmoveup": case "ptzmovedown": case "ptzmovestop":
+                case "ptzzoomin": case "ptzzoomout": case "ptzzoomstop":
+                case "ptzfocusauto": case "ptzfocusmanual": case "ptzfocusnear": case "ptzfocusfar": case "ptzfocusstop":
+                case "ptzrecallpreset": case "ptzmovetopreset": case "ptzstorepreset":
+                    RunPtz(function.ToLowerInvariant(), inputItem, value, args);
                     break;
             }
         }
@@ -1045,27 +1397,128 @@ namespace Openmiks.Services
             }
             else
             {
-                bool started = Recording.Start(Configuration.RecordingFolder, Configuration.RecordingFormat, Configuration.RecordingBitrateKbps, ProgramFrames);
+                RecordingEngine.PreferredFfmpegPath = Configuration.FfmpegPath;
+                bool started = Recording.Start(Configuration.RecordingFolder, Configuration.RecordingFormat, Configuration.RecordingBitrateKbps,
+                                              ProgramFrames, OutputFps, BuildProgramAudio, StreamEncoder.Resolve(Configuration.StreamingEncoder));
                 IsRecording = started;
-                if (!started) RecordDuration = TimeSpan.Zero;
+                if (!started) { RecordDuration = TimeSpan.Zero; RecordFailed?.Invoke(Recording.LastError); }
                 else Automation.FireTrigger("OnRecordingStart", ExecuteApiFunction);
             }
         }
 
         public void ToggleStream()
         {
-            if (Streaming.IsLive || Streaming.Status == StreamStatus.Connecting)
+            if (Streaming.IsActive)
             {
                 Streaming.Stop();
                 IsStreaming = false;
                 StreamDuration = TimeSpan.Zero;
+                return;
             }
-            else
+
+            string? problem = PreflightStream();
+            if (problem != null)
             {
-                Streaming.Start(Configuration.StreamingUrl, Configuration.StreamingKey, Configuration.StreamingBitrateKbps, ProgramFrames);
-                IsStreaming = true;
-                if (Streaming.ReportedLive) Automation.FireTrigger("OnStreamStart", ExecuteApiFunction);
+                StreamFailed?.Invoke(problem);
+                return;
             }
+
+            RecordingEngine.PreferredFfmpegPath = Configuration.FfmpegPath;
+            Streaming.Start(Configuration.StreamingUrl, Configuration.StreamingKey, Configuration.StreamingBitrateKbps,
+                            ProgramFrames, OutputFps, BuildProgramAudio, StreamEncoder.Resolve(Configuration.StreamingEncoder));
+            IsStreaming = Streaming.IsActive;
+            if (Streaming.IsActive) Automation.FireTrigger("OnStreamStart", ExecuteApiFunction);
+            else StreamFailed?.Invoke(Streaming.FriendlyError);
+        }
+
+        // Catches the mistakes that would otherwise only show up as a refused connection.
+        public string? PreflightStream()
+        {
+            string url = Configuration.StreamingUrl?.Trim() ?? string.Empty;
+            if (url.Length == 0) return "URL server streaming masih kosong (Settings > Streaming).";
+            if (!url.StartsWith("rtmp", StringComparison.OrdinalIgnoreCase) && !url.StartsWith("srt://", StringComparison.OrdinalIgnoreCase)
+                && !url.StartsWith("udp://", StringComparison.OrdinalIgnoreCase))
+                return "URL server harus diawali rtmp:// atau rtmps:// (untuk YouTube: rtmps://a.rtmps.youtube.com:443/live2).";
+            if (url.Contains("youtube.com/watch", StringComparison.OrdinalIgnoreCase) || url.Contains("studio.youtube.com", StringComparison.OrdinalIgnoreCase))
+                return "Yang diisi adalah link halaman YouTube, bukan URL server. Pakai rtmps://a.rtmps.youtube.com:443/live2 dan isi Kunci streaming di kolom Stream Key.";
+            bool knownService = url.Contains("youtube.com", StringComparison.OrdinalIgnoreCase)
+                             || url.Contains("facebook.com", StringComparison.OrdinalIgnoreCase)
+                             || url.Contains("twitch.tv", StringComparison.OrdinalIgnoreCase)
+                             || url.Contains("restream.io", StringComparison.OrdinalIgnoreCase);
+            if (knownService && string.IsNullOrWhiteSpace(Configuration.StreamingKey))
+                return "Stream key masih kosong. Salin stream key dari YouTube Studio / Facebook / Twitch ke Settings > Streaming.";
+            if (ProgramFrames == null) return "Program output belum siap.";
+            return null;
+        }
+
+        public bool IsYouTubeTarget =>
+            (Configuration.StreamingUrl ?? string.Empty).Contains("youtube.com", StringComparison.OrdinalIgnoreCase);
+
+        // YouTube's minimum H.264 bitrate per resolution at 30 fps (support.google.com/youtube/answer/2853702).
+        public static int YouTubeMinimumKbps(int height) => height switch
+        {
+            >= 2160 => 11000,
+            >= 1440 => 7000,
+            >= 1080 => 5000,
+            >= 720 => 3000,
+            _ => 400
+        };
+
+        // Things that will not stop the stream but will hurt it on YouTube; the UI asks before going live.
+        public IReadOnlyList<string> StreamWarnings()
+        {
+            var warnings = new List<string>();
+            if (!IsYouTubeTarget) return warnings;
+
+            int height = 1080;
+            var parts = (Configuration.OutputResolution ?? "1920x1080").Split('x');
+            if (parts.Length == 2 && int.TryParse(parts[1], out int h)) height = Math.Min(h, int.TryParse(parts[0], out int w) ? w : h);
+            int min = YouTubeMinimumKbps(height);
+            if (Configuration.StreamingBitrateKbps < min)
+                warnings.Add($"Bitrate {Configuration.StreamingBitrateKbps} kbps di bawah minimum YouTube untuk {height}p ({min} kbps). " +
+                             "Gambar akan pecah dan YouTube Studio menampilkan peringatan. Naikkan bitrate atau turunkan resolusi.");
+
+            string key = StreamingEngine.CleanKey(Configuration.StreamingKey);
+            if (key.Length > 0 && !key.StartsWith("rtmp", StringComparison.OrdinalIgnoreCase)
+                && !System.Text.RegularExpressions.Regex.IsMatch(key, "^[A-Za-z0-9]{4}(-[A-Za-z0-9]{4}){4}$"))
+                warnings.Add("Format stream key tidak seperti key YouTube (xxxx-xxxx-xxxx-xxxx-xxxx). Pastikan yang disalin adalah \"Kunci streaming\", bukan URL atau ID siaran.");
+
+            return warnings;
+        }
+
+        // Stream/record frame rate: the configured rate, capped at 30 so a software encoder and the
+        // WPF frame grab keep up on an ordinary PC.
+        public int OutputFps => Math.Clamp(ParseFps(Configuration.FrameRate), 1, 30);
+
+        // Program audio for stream/record: desktop playback (video/audio inputs on Program), every
+        // Audio Device input with its own fader/mute, and the Mic/Aux devices from Settings; all
+        // through the Master fader. Null when there is nothing to capture.
+        public ProgramAudioMixer? BuildProgramAudio()
+        {
+            var specs = new List<AudioSourceSpec>();
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            if (Configuration.IncludeDesktopAudio)
+                specs.Add(new AudioSourceSpec("Desktop Audio", true, () => 1f));
+
+            foreach (var inp in Inputs.Where(i => i.Type == InputType.AudioDevice && !string.IsNullOrWhiteSpace(i.AudioDeviceName)))
+            {
+                var item = inp;
+                if (names.Add(item.AudioDeviceName))
+                    specs.Add(new AudioSourceSpec(item.AudioDeviceName, false, item.MixGain,
+                        () => AudioProcessingSettings.From(item)));
+            }
+            foreach (var configured in new[] { Configuration.MicAuxDevice1, Configuration.MicAuxDevice2 })
+            {
+                string? mic = configured == VMixConfiguration.AutoMic ? ProgramAudioMixer.DefaultCaptureDeviceName() : configured;
+                if (!string.IsNullOrWhiteSpace(mic) && names.Add(mic))
+                    specs.Add(new AudioSourceSpec(mic, false, () => 1f));
+            }
+
+            if (specs.Count == 0) return null;
+            var mixer = new ProgramAudioMixer(specs, () => MasterMuted ? 0f : (float)(MasterVolume / 100.0));
+            foreach (var w in mixer.Warnings) System.Diagnostics.Debug.WriteLine($"[program-audio] {w}");
+            return mixer;
         }
 
         public void ToggleFTB()
@@ -1077,6 +1530,15 @@ namespace Openmiks.Services
         // no ffmpeg child is left holding a camera.
         public void Shutdown()
         {
+            // Stop outputs cleanly first: the recording gets finalized, the server sees a proper end.
+            if (Streaming.IsActive) Streaming.Stop();
+            if (Recording.IsRecording) Recording.Stop();
+            if (MultiCorder.IsRecording) MultiCorder.Stop();
+            // Let ffmpeg close the files before the app (and with it the job object) ends.
+            RecordingEngine.WaitForPendingFiles(TimeSpan.FromSeconds(30));
+            NdiOut.Stop();
+            IsStreaming = false;
+            IsRecording = false;
             _clockTimer.Stop();
             _transitionTimer.Stop();
             _desktopCaptureTimer.Stop();
@@ -1084,6 +1546,9 @@ namespace Openmiks.Services
             _startedCameras.Clear();
             foreach (var a in _startedAudioInputs) a.Dispose();
             _startedAudioInputs.Clear();
+            foreach (var v in _startedVideoDecoders) v.Dispose();
+            _startedVideoDecoders.Clear();
+            foreach (var inp in Inputs) { inp.VideoDecoder?.Dispose(); inp.VideoDecoder = null; }
             AudioMeter.Dispose();
             Playout.Dispose();
             StreamDeckTally.Dispose();

@@ -4,30 +4,53 @@ float similarity : register(c1);
 float smoothness : register(c2);
 float spillSuppression : register(c3);
 
+float2 rgbToCbCr(float3 c)
+{
+    float cb = -0.168736 * c.r - 0.331264 * c.g + 0.500000 * c.b;
+    float cr =  0.500000 * c.r - 0.418688 * c.g - 0.081312 * c.b;
+    return float2(cb, cr);
+}
+
 float4 main(float2 uv : TEXCOORD) : COLOR
 {
-    float4 color = tex2D(input, uv);
-    if (color.a == 0.0) return color;
+    float4 src = tex2D(input, uv);
+    if (src.a <= 0.0001) return float4(0.0, 0.0, 0.0, 0.0);
 
-    // Euclidean distance in RGB color space
-    float3 diff = color.rgb - keyColor.rgb;
-    float dist = length(diff);
+    // WPF ShaderEffect inputs are premultiplied alpha; un-premultiply before keying
+    float3 rgb = src.rgb / src.a;
 
-    // Smooth transition from keyed to unkeyed
-    float edge0 = similarity;
-    float edge1 = similarity + smoothness;
+    // Chroma distance in YCbCr (robust to green/blue screen lighting & shadows)
+    float2 pixelChroma = rgbToCbCr(rgb);
+    float2 keyChroma = rgbToCbCr(keyColor.rgb);
+    float dist = length(pixelChroma - keyChroma);
+
+    // Scale UI sliders (0.05..0.90) to CbCr chroma distance range and guard zero smoothness
+    float edge0 = similarity * 0.55;
+    float edge1 = edge0 + max(smoothness * 0.55, 0.002);
     float alpha = smoothstep(edge0, edge1, dist);
 
-    // Green/Color Spill suppression
+    // Spill suppression (green screen or blue screen based on keyColor)
     if (spillSuppression > 0.0)
     {
-        float maxOther = max(color.r, color.b);
-        if (color.g > maxOther)
+        if (keyColor.g >= keyColor.b)
         {
-            color.g = lerp(color.g, maxOther, spillSuppression);
+            float maxRB = max(rgb.r, rgb.b);
+            if (rgb.g > maxRB)
+            {
+                rgb.g = lerp(rgb.g, maxRB, spillSuppression);
+            }
+        }
+        else
+        {
+            float maxRG = max(rgb.r, rgb.g);
+            if (rgb.b > maxRG)
+            {
+                rgb.b = lerp(rgb.b, maxRG, spillSuppression);
+            }
         }
     }
 
-    color.a *= alpha;
-    return color;
+    // Re-premultiply RGB by final alpha for WPF PBGRA32 compositing
+    float outA = src.a * alpha;
+    return float4(rgb * outA, outA);
 }

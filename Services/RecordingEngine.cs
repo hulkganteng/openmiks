@@ -15,6 +15,7 @@ namespace Openmiks.Services
     public class RecordingEngine
     {
         private Process? _ffmpegProcess;
+        private ProgramAudioMixer? _audio;
         private string _currentFilePath = string.Empty;
         private bool _isRecording = false;
         private DateTime _startTime;
@@ -49,36 +50,79 @@ namespace Openmiks.Services
             _pollTimer.Tick += OnPollTick;
         }
 
+        // Settings > FfmpegPath; empty means auto-detect.
+        public static string? PreferredFfmpegPath { get; set; }
+
+        // Why the last Start() failed, for the UI.
+        public string LastError { get; private set; } = string.Empty;
+
         public static string? FindFFmpeg()
         {
-            string[] candidates = new[]
+            var candidates = new List<string>();
+            if (!string.IsNullOrWhiteSpace(PreferredFfmpegPath)) candidates.Add(PreferredFfmpegPath!);
+            candidates.Add(Path.Combine(AppContext.BaseDirectory, "ffmpeg.exe"));
+            candidates.Add(@"C:\Program Files (x86)\vMix\streaming\ffmpeg6.exe");
+            candidates.Add(@"C:\Program Files (x86)\vMix\streaming\ffmpeg2.exe");
+            candidates.Add(@"C:\Program Files\vMix\streaming\ffmpeg6.exe");
+            // File.Exists("ffmpeg.exe") only looks in the working directory, so walk PATH explicitly.
+            foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(Path.PathSeparator))
             {
-                @"C:\Program Files (x86)\vMix\streaming\ffmpeg6.exe",
-                @"C:\Program Files (x86)\vMix\streaming\ffmpeg2.exe",
-                @"C:\Program Files\vMix\streaming\ffmpeg6.exe",
-                "ffmpeg.exe"
-            };
+                if (!string.IsNullOrWhiteSpace(dir)) candidates.Add(Path.Combine(dir.Trim('"'), "ffmpeg.exe"));
+            }
+
             foreach (var path in candidates)
             {
                 try
                 {
-                    if (File.Exists(path)) return path;
+                    if (File.Exists(path)) return ResolveScoopShim(path);
                 }
                 catch { }
             }
             return null;
         }
 
+        // An encoder feeding a file or stream must get the CPU ahead of the per-input decoders.
+        // At normal priority a busy machine (4 decoders + WPF) left the encoder's threads
+        // waiting in Ready for seconds: it stopped reading stdin and the audio pipe, and a
+        // 20 s recording came out 2-6 s long.
+        public static void PrioritiseEncoder(Process? process)
+        {
+            if (process == null) return;
+            try { process.PriorityClass = ProcessPriorityClass.AboveNormal; }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
+        }
+
+        // Scoop puts a launcher in shims\; use the real binary so Kill() and stdin reach ffmpeg itself.
+        private static string ResolveScoopShim(string exe)
+        {
+            string shim = Path.ChangeExtension(exe, ".shim");
+            if (!File.Exists(shim)) return exe;
+            foreach (var line in File.ReadAllLines(shim))
+            {
+                var parts = line.Split('=', 2);
+                if (parts.Length == 2 && parts[0].Trim() == "path")
+                {
+                    string real = parts[1].Trim().Trim('"');
+                    if (File.Exists(real)) return real;
+                }
+            }
+            return exe;
+        }
+
         // frameSource: program output surface. Pass null to record the desktop instead.
-        public bool Start(string folder, string format, int bitrateKbps, IFrameSource? frameSource = null, int fps = 30)
+        // audioFactory: program-audio mixer for the soundtrack; null records a silent file.
+        public bool Start(string folder, string format, int bitrateKbps, IFrameSource? frameSource = null, int fps = 30,
+                          Func<ProgramAudioMixer?>? audioFactory = null, VideoEncoderKind encoder = VideoEncoderKind.X264,
+                          string? fileTag = null)
         {
             if (_isRecording) return false;
+            LastError = string.Empty;
 
             try
             {
                 if (string.IsNullOrWhiteSpace(folder))
                 {
-                    folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "vMixRecordings");
+                    folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "Openmiks Recordings");
                 }
 
                 if (!Directory.Exists(folder))
@@ -94,7 +138,10 @@ namespace Openmiks.Services
                     _ => ".mp4"
                 };
 
-                string fileName = $"vMix_Record_{DateTime.Now:yyyyMMdd_HHmmss}{ext}";
+                // fileTag: MultiCorder names each ISO file after its input so they never collide.
+                string fileName = fileTag == null
+                    ? $"Openmiks_Record_{DateTime.Now:yyyyMMdd_HHmmss}{ext}"
+                    : $"Openmiks_ISO_{fileTag}_{DateTime.Now:yyyyMMdd_HHmmss}{ext}";
                 _currentFilePath = Path.Combine(folder, fileName);
                 _totalBytesWritten = 0;
                 _source = frameSource;
@@ -111,7 +158,17 @@ namespace Openmiks.Services
                         ? ProgramSurface.FfmpegInputArgs(w, h, fps)
                         : $"-f gdigrab -framerate {fps} -i desktop";
 
-                    string args = $"-y {input} -c:v libx264 -preset ultrafast -b:v {bitrateKbps}k -pix_fmt yuv420p \"{_currentFilePath}\"";
+                    _audio = audioFactory?.Invoke();
+                    string audioIn = _audio != null ? " " + _audio.FfmpegInputArgs : string.Empty;
+                    string audioOut = _audio != null ? "-map 1:v:0 -map 0:a:0 -c:a aac -b:a 192k -ar 48000 -ac 2 " : "-map 0:v:0 ";
+                    // Fragmented MP4: a crash or power cut mid-show still leaves a playable file.
+                    string mp4Flags = ext == ".mp4" ? "-movflags +frag_keyframe+empty_moov+default_base_moof " : string.Empty;
+                    // Audio first: the video pump waits for the audio pipe, so video-first input order deadlocks.
+                    string args = $"-hide_banner -loglevel error -y{audioIn} {(haveSurfaceFrame ? "-thread_queue_size 64 " : "")}{input} " +
+                                  $"{audioOut}{StreamEncoder.VideoArgs(encoder, fps, bitrateKbps)} {mp4Flags}\"{_currentFilePath}\"";
+                    LastCommandLine = args;
+                    lock (_log) _log.Clear();
+                    _audio?.Start();
                     var psi = new ProcessStartInfo
                     {
                         FileName = ffmpegPath,
@@ -123,34 +180,40 @@ namespace Openmiks.Services
                     };
 
                     _ffmpegProcess = Process.Start(psi);
+                    ChildProcessJob.Add(_ffmpegProcess);
+                    PrioritiseEncoder(_ffmpegProcess);
                     if (_ffmpegProcess == null)
                     {
                         _usesProgramSurface = false;
                         return false;
                     }
 
-                    _ffmpegProcess.ErrorDataReceived += (_, e) =>
+                    ProcessStderr.Pump(_ffmpegProcess, line =>
                     {
-                        if (!string.IsNullOrWhiteSpace(e.Data) && !e.Data.Contains("frame=", StringComparison.Ordinal))
-                            Debug.WriteLine($"[record] {e.Data}");
-                    };
-                    _ffmpegProcess.BeginErrorReadLine();
+                        if (!string.IsNullOrWhiteSpace(line) && !line.Contains("frame=", StringComparison.Ordinal))
+                        {
+                            Debug.WriteLine($"[record] {line}");
+                            lock (_log) { _log.Enqueue(line); while (_log.Count > 20) _log.Dequeue(); }
+                        }
+                    }, "record");
 
                     if (haveSurfaceFrame)
                     {
                         _pump = true;
                         var stdin = _ffmpegProcess.StandardInput.BaseStream;
-                        _writer = new Thread(() => PumpFrames(stdin)) { IsBackground = true, Name = "record-pump" };
+                        var source = _source!;
+                        var gate = _audio?.Started;
+                        _writer = new Thread(() => FramePump.Run(source, stdin, w, h, fps, () => _pump, null, "record", gate))
+                        { IsBackground = true, Name = "record-pump", Priority = ThreadPriority.AboveNormal };
                         _writer.Start();
                     }
                 }
                 else
                 {
-                    // Fallback stub file: no encoder at all.
-                    using var fs = File.Create(_currentFilePath);
-                    byte[] hdr = Encoding.UTF8.GetBytes($"vMixRecording;Date={DateTime.UtcNow:o};\r\n");
-                    fs.Write(hdr, 0, hdr.Length);
+                    // No encoder: refuse instead of writing a fake .mp4 and showing REC.
+                    LastError = "ffmpeg.exe not found. Install ffmpeg (on PATH) or set its path in Settings.";
                     _usesProgramSurface = false;
+                    return false;
                 }
 
                 _startTime = DateTime.UtcNow;
@@ -161,43 +224,38 @@ namespace Openmiks.Services
             catch (Exception ex)
             {
                 Debug.WriteLine($"Recording start error: {ex.Message}");
+                LastError = ex.Message;
                 _isRecording = false;
+                _audio?.Dispose();
+                _audio = null;
                 _usesProgramSurface = false;
                 return false;
             }
         }
 
-        // Pushes rendered program frames into ffmpeg's stdin, coalescing when the encoder lags
-        // so recording never builds an unbounded backlog.
-        private void PumpFrames(Stream stdin)
+        // Completes when the last stopped recording's file is closed (ffmpeg exited). Shutdown
+        // waits on it: the job object kills ffmpeg with the app, which would cut the file.
+        // Last lines ffmpeg printed (errors/warnings), to explain a failed or broken recording.
+        private readonly Queue<string> _log = new();
+        public string[] RecentLog { get { lock (_log) return _log.ToArray(); } }
+        public string LastCommandLine { get; private set; } = string.Empty;
+
+        public Task Finishing { get; private set; } = Task.CompletedTask;
+
+        // Every recorder's (Record and MultiCorder ISO) unfinished files, for app shutdown.
+        private static readonly List<Task> Pending = new();
+
+        public static bool WaitForPendingFiles(TimeSpan timeout)
         {
-            int w = 0, h = 0;
-            while (_pump && _source != null)
-            {
-                if (!_source.TryGetFrame(out byte[]? frame, out int fw, out int fh) || frame == null)
-                {
-                    Thread.Sleep(15);
-                    continue;
-                }
-
-                if (fw != w || fh != h)
-                {
-                    w = fw;
-                    h = fh;
-                    Debug.WriteLine($"[record] program surface {w}x{h}");
-                }
-
-                try
-                {
-                    stdin.Write(frame, 0, w * h * 4);
-                }
-                catch (Exception ex)
-                {
-                    Debug.WriteLine($"[record] pump stopped: {ex.Message}");
-                    return;
-                }
-            }
+            Task[] tasks;
+            lock (Pending) { Pending.RemoveAll(t => t.IsCompleted); tasks = Pending.ToArray(); }
+            return tasks.Length == 0 || Task.WaitAll(tasks, timeout);
         }
+
+        // How long ffmpeg may take to encode what is still queued and close the MP4. It was 3 s,
+        // after which ffmpeg was killed: on a busy machine the encoder lags, so a stop cut off
+        // the end of the file or left it empty ("moov atom not found").
+        public static TimeSpan FinalizeTimeout { get; set; } = TimeSpan.FromSeconds(60);
 
         public string Stop()
         {
@@ -207,38 +265,53 @@ namespace Openmiks.Services
             _isRecording = false;
             _pump = false;
 
-            try { _writer?.Join(400); } catch { }
+            var writer = _writer;
+            var process = _ffmpegProcess;
+            var audio = _audio;
+            string path = _currentFilePath;
+            bool piped = writer != null;
             _writer = null;
+            _ffmpegProcess = null;
+            _audio = null;
             _source = null;
             _usesProgramSurface = false;
-            try
+
+            // Off the UI thread: the pump may sit in a blocked pipe write and ffmpeg may need
+            // seconds to drain its queue; Stop returns at once and the file finishes behind it.
+            Finishing = Task.Run(() =>
             {
-                if (_ffmpegProcess != null && !_ffmpegProcess.HasExited)
+                try { writer?.Join(2000); } catch { }
+                // Audio pipe EOF first, so ffmpeg can finish both tracks and write a clean file.
+                try { audio?.Dispose(); } catch { }
+                try
                 {
-                    // Send 'q' to gracefully stop and finalize MP4 header
-                    _ffmpegProcess.StandardInput.WriteLine("q");
-                    if (!_ffmpegProcess.WaitForExit(3000))
+                    if (process != null && !process.HasExited)
                     {
-                        _ffmpegProcess.Kill();
+                        // With a rawvideo pipe, closing stdin is end-of-input (a typed "q" would be
+                        // read as pixels); ffmpeg then finalizes the MP4. gdigrab reads "q". Closing
+                        // also unblocks a pump still stuck in Write.
+                        if (piped) process.StandardInput.Close();
+                        else process.StandardInput.WriteLine("q");
+                        if (!process.WaitForExit((int)FinalizeTimeout.TotalMilliseconds))
+                        {
+                            LastError = $"ffmpeg did not finish the file within {FinalizeTimeout.TotalSeconds:0} s and was stopped.";
+                            process.Kill();
+                        }
                     }
-                    _ffmpegProcess.Dispose();
-                    _ffmpegProcess = null;
                 }
-            }
-            catch { }
+                catch (Exception ex) { Debug.WriteLine($"[record] stop: {ex.Message}"); }
+                finally { try { process?.Dispose(); } catch { } }
 
-            try
-            {
-                if (File.Exists(_currentFilePath))
+                try
                 {
-                    _totalBytesWritten = new FileInfo(_currentFilePath).Length;
+                    if (File.Exists(path)) _totalBytesWritten = new FileInfo(path).Length;
                 }
-            }
-            catch { }
+                catch { }
+            });
 
-            return _currentFilePath;
+            lock (Pending) Pending.Add(Finishing);
+            return path;
         }
-
         private void OnPollTick(object? sender, EventArgs e)
         {
             if (!_isRecording) return;

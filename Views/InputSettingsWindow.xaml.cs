@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Media;
 using Openmiks.Models;
 using Openmiks.Services;
 
@@ -7,12 +8,16 @@ namespace Openmiks.Views
     public partial class InputSettingsWindow : Window
     {
         private readonly InputItem _item;
+        private readonly bool _initChromaLoaded;
         public bool IsDeleted { get; private set; } = false;
 
-        public InputSettingsWindow(InputItem item)
+        private readonly IEnumerable<InputItem> _allInputs;
+
+        public InputSettingsWindow(InputItem item, IEnumerable<InputItem>? allInputs = null)
         {
             InitializeComponent();
             _item = item;
+            _allInputs = allInputs ?? Enumerable.Empty<InputItem>();
 
             HeaderTitle.Text = $"INPUT {item.Number} SETTINGS: {item.Title.ToUpper()}";
             TitleBox.Text = item.Title;
@@ -34,9 +39,11 @@ namespace Openmiks.Views
             SoloCheck.IsChecked = item.IsSolo;
 
             ChromaKeyCheck.IsChecked = item.EnableChromaKey;
+            ChromaColorCombo.SelectedIndex = ColorToPresetIndex(item.ChromaKeyColor);
             SimilaritySlider.Value = item.ChromaSimilarity;
             SmoothnessSlider.Value = item.ChromaSmoothness;
             SpillSlider.Value = item.ChromaSpill;
+            _initChromaLoaded = true;
 
             UpdateTransformSummary();
 
@@ -153,6 +160,7 @@ namespace Openmiks.Views
             _item.IsSolo = SoloCheck.IsChecked == true;
 
             _item.EnableChromaKey = ChromaKeyCheck.IsChecked == true;
+            _item.ChromaKeyColor = PresetIndexToColor(ChromaColorCombo.SelectedIndex);
             _item.ChromaSimilarity = SimilaritySlider.Value;
             _item.ChromaSmoothness = SmoothnessSlider.Value;
             _item.ChromaSpill = SpillSlider.Value;
@@ -175,6 +183,32 @@ namespace Openmiks.Views
             Close();
         }
 
+        private void ChromaLive_Changed(object sender, RoutedEventArgs e)
+        {
+            if (!_initChromaLoaded) return;
+            _item.EnableChromaKey = ChromaKeyCheck.IsChecked == true;
+            _item.ChromaKeyColor = PresetIndexToColor(ChromaColorCombo.SelectedIndex);
+            _item.ChromaSimilarity = SimilaritySlider.Value;
+            _item.ChromaSmoothness = SmoothnessSlider.Value;
+            _item.ChromaSpill = SpillSlider.Value;
+        }
+
+        private static int ColorToPresetIndex(Color c)
+        {
+            if (c.B > 180 && c.G < 80 && c.R < 80) return 1; // Blue
+            if (c.G > 180 && c.B > 180 && c.R < 80) return 2; // Cyan
+            if (c.R > 180 && c.B > 180 && c.G < 80) return 3; // Magenta
+            return 0; // Green
+        }
+
+        private static Color PresetIndexToColor(int idx) => idx switch
+        {
+            1 => Color.FromRgb(0, 0, 255),
+            2 => Color.FromRgb(0, 255, 255),
+            3 => Color.FromRgb(255, 0, 255),
+            _ => Color.FromRgb(0, 255, 0)
+        };
+
         private void Delete_Click(object sender, RoutedEventArgs e)
         {
             if (MessageBox.Show($"Are you sure you want to remove input '{_item.Title}'?", "Confirm Delete", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
@@ -189,6 +223,11 @@ namespace Openmiks.Views
         {
             DialogResult = false;
             Close();
+        }
+    
+        private void OpenAdvanced_Click(object sender, RoutedEventArgs e)
+        {
+            new InputAdvancedWindow(_item, _allInputs) { Owner = this }.Show();
         }
     }
 }

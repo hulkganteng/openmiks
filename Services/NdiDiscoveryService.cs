@@ -23,6 +23,7 @@ namespace Openmiks.Services
         public int QueryBytes { get; private set; }
 
         public static bool RuntimePresent =>
+            NdiRuntime.FindLibrary() != null ||
             File.Exists(@"C:\Program Files (x86)\vMix\ndi\x64\Processing.NDI.Lib.dll") ||
             Directory.Exists(@"C:\Program Files\NewTek");
 

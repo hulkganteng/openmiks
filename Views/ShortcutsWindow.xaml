@@ -1,0 +1,91 @@
+<Window x:Class="Openmiks.Views.ShortcutsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Openmiks.Views"
+        Title="Shortcuts - Openmiks"
+        Icon="pack://application:,,,/Assets/openmiks_icon.png"
+        Height="520" Width="720" MinHeight="360" MinWidth="560"
+        WindowStartupLocation="CenterOwner"
+        Background="#14151B" Foreground="#F3F4F6"
+        PreviewKeyDown="Window_PreviewKeyDown">
+
+    <Window.Resources>
+        <Style x:Key="DlgBtn" TargetType="Button">
+            <Setter Property="Background" Value="#23252D"/>
+            <Setter Property="Foreground" Value="#F3F4F6"/>
+            <Setter Property="BorderBrush" Value="#3A3D48"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="12,5"/>
+            <Setter Property="Margin" Value="0,0,6,0"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style TargetType="DataGridColumnHeader">
+            <Setter Property="Background" Value="#1C1E25"/>
+            <Setter Property="Foreground" Value="#CBD5E1"/>
+            <Setter Property="Padding" Value="8,6"/>
+            <Setter Property="BorderBrush" Value="#2A2D36"/>
+            <Setter Property="BorderThickness" Value="0,0,1,1"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+        <Style TargetType="DataGridCell">
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="6,3"/>
+            <Style.Triggers>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="Background" Value="#2F4A7A"/>
+                    <Setter Property="Foreground" Value="#FFFFFF"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0" TextWrapping="Wrap" Foreground="#94A3B8" FontSize="12" Margin="0,0,0,10"
+                   Text="Each key runs a vMix API function. Input takes a number, key or title. Pick a row and press Set Key, then press a key, a MIDI note/pad/knob or a gamepad button. For a MIDI fader or knob, put {percent} (0-100), {fader} (0-255) or {value} (0-127) in Value, e.g. SetVolume with Value {percent}."/>
+
+        <DataGrid x:Name="ShortcutGrid" Grid.Row="1" AutoGenerateColumns="False" CanUserAddRows="False"
+                  CanUserDeleteRows="False" SelectionMode="Single" HeadersVisibility="Column"
+                  Background="#16181E" RowBackground="#16181E" AlternatingRowBackground="#1A1C23"
+                  Foreground="#E5E7EB" BorderBrush="#2A2D36" GridLinesVisibility="Horizontal"
+                  HorizontalGridLinesBrush="#23252D">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Key" Binding="{Binding Key}" IsReadOnly="True" Width="130"/>
+                <DataGridTemplateColumn Header="Function" Width="*">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding Function}" VerticalAlignment="Center"/>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                    <DataGridTemplateColumn.CellEditingTemplate>
+                        <DataTemplate>
+                            <ComboBox IsEditable="True" ItemsSource="{x:Static local:ShortcutsWindow.FunctionNames}"
+                                      Text="{Binding Function, UpdateSourceTrigger=PropertyChanged}"/>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellEditingTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTextColumn Header="Input" Binding="{Binding Input, UpdateSourceTrigger=PropertyChanged}" Width="110"/>
+                <DataGridTextColumn Header="Value" Binding="{Binding Value, UpdateSourceTrigger=PropertyChanged}" Width="140"/>
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <TextBlock x:Name="StatusText" Grid.Row="2" Margin="0,8,0,0" FontSize="12" Foreground="#FBBF24" TextWrapping="Wrap"/>
+
+        <DockPanel Grid.Row="3" Margin="0,10,0,0" LastChildFill="False">
+            <Button Content="Add" Click="Add_Click" Style="{StaticResource DlgBtn}"/>
+            <Button Content="Set Key" Click="SetKey_Click" Style="{StaticResource DlgBtn}"/>
+            <Button Content="Remove" Click="Remove_Click" Style="{StaticResource DlgBtn}"/>
+            <Button Content="Reset Defaults" Click="Reset_Click" Style="{StaticResource DlgBtn}"/>
+            <Button DockPanel.Dock="Right" Content="Cancel" IsCancel="True" Style="{StaticResource DlgBtn}" Margin="0"/>
+            <Button DockPanel.Dock="Right" Content="Save" Click="Save_Click" Style="{StaticResource DlgBtn}"
+                    Background="#2563EB" BorderBrush="#2563EB"/>
+        </DockPanel>
+    </Grid>
+</Window>

@@ -6,7 +6,7 @@ using Openmiks.Services;
 
 namespace Openmiks.Models
 {
-    public class InputItem : INotifyPropertyChanged
+    public partial class InputItem : INotifyPropertyChanged
     {
         private int _number;
         private string _key = Guid.NewGuid().ToString();
@@ -57,6 +57,8 @@ namespace Openmiks.Models
         private ImageSource? _imageSource;
         private VirtualSet? _virtualSet;
         private CameraCaptureService? _capture;
+        private FfmpegVideoPlayer? _videoDecoder;
+        private bool _forceFfmpegVideo;
         private AudioMeterService? _audioCapture;
         private string _audioDeviceName = string.Empty;
 
@@ -460,8 +462,16 @@ namespace Openmiks.Models
         public bool IsPlaying
         {
             get => _isPlaying;
-            set { _isPlaying = value; OnPropertyChanged(); }
+            set
+            {
+                _isPlaying = value;
+                if (value) Clock.Resume(); else Clock.Pause();
+                OnPropertyChanged();
+            }
         }
+
+        // Shared playback timeline for every display of this input (not saved in presets).
+        public MediaClock Clock { get; } = new();
 
         public bool IsLoop
         {
@@ -497,6 +507,18 @@ namespace Openmiks.Models
         {
             get => _capture;
             set { _capture = value; OnPropertyChanged(); }
+        }
+
+        public FfmpegVideoPlayer? VideoDecoder
+        {
+            get => _videoDecoder;
+            set { _videoDecoder = value; OnPropertyChanged(); }
+        }
+
+        public bool ForceFfmpegVideo
+        {
+            get => _forceFfmpegVideo;
+            set { _forceFfmpegVideo = value; OnPropertyChanged(); }
         }
 
         public AudioMeterService? AudioCapture

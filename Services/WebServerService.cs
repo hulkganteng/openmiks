@@ -160,6 +160,31 @@ namespace Openmiks.Services
             _engine.ExecuteApiFunction(function, sb.ToString());
         }
 
+        // One <input> as vMix's API XML has it: real state/position/duration/loop/gain/busses,
+        // plus <text> for title fields and <overlay> for layers, which Companion reads.
+        internal static string InputXml(Openmiks.Models.InputItem inp)
+        {
+            static string E(string s) => System.Security.SecurityElement.Escape(s) ?? string.Empty;
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            long pos = (long)inp.CurrentMediaPosition().TotalMilliseconds;
+            long dur = (long)inp.MediaDuration.TotalMilliseconds;
+            var sb = new StringBuilder();
+            sb.Append($"    <input key=\"{inp.Key}\" number=\"{inp.Number}\" type=\"{inp.Type}\" title=\"{E(inp.Title)}\" shortTitle=\"{E(inp.Title)}\"");
+            sb.Append($" state=\"{(inp.IsPlaying ? "Running" : "Paused")}\" position=\"{pos}\" duration=\"{dur}\" loop=\"{inp.IsLoop}\"");
+            if (inp.MarkIn is { } mi) sb.Append($" markIn=\"{(long)mi.TotalMilliseconds}\"");
+            if (inp.MarkOut is { } mo) sb.Append($" markOut=\"{(long)mo.TotalMilliseconds}\"");
+            sb.Append($" muted=\"{inp.IsMuted}\" volume=\"{inp.Volume.ToString("0.##", inv)}\" balance=\"0\" solo=\"{inp.IsSolo}\"");
+            sb.Append($" audiobusses=\"{E(inp.AudioBusses)}\" gainDb=\"{inp.GainDb.ToString("0.##", inv)}\">");
+            sb.Append(E(inp.Title));
+            int textIndex = 0;
+            foreach (var (name, value) in inp.TitleTexts)
+                sb.Append($"<text index=\"{textIndex++}\" name=\"{E(name)}.Text\">{E(value)}</text>");
+            foreach (var layer in inp.Layers.Where(l => l.IsUsed && l.IsOn))
+                sb.Append($"<overlay index=\"{layer.Index - 1}\" key=\"{layer.InputKey}\" />");
+            sb.AppendLine("</input>");
+            return sb.ToString();
+        }
+
         private string BuildVmixXml()
         {
             var sb = new StringBuilder();
@@ -169,10 +194,7 @@ namespace Openmiks.Services
             sb.AppendLine("  <edition>Pro</edition>");
             sb.AppendLine("  <preset>Default</preset>");
             sb.AppendLine("  <inputs>");
-            foreach (var inp in _engine.Inputs)
-            {
-                sb.AppendLine($"    <input key=\"{inp.Key}\" number=\"{inp.Number}\" type=\"{inp.Type}\" title=\"{System.Security.SecurityElement.Escape(inp.Title)}\" state=\"Running\" position=\"0\" duration=\"0\" loop=\"True\" muted=\"{inp.IsMuted}\" volume=\"{inp.Volume:0}\" balance=\"0\" solo=\"{inp.IsSolo}\" audiobusses=\"M\">{System.Security.SecurityElement.Escape(inp.Title)}</input>");
-            }
+            foreach (var inp in _engine.Inputs) sb.Append(InputXml(inp));
             sb.AppendLine("  </inputs>");
             sb.AppendLine("  <overlays>");
             sb.AppendLine($"    <overlay number=\"1\" key=\"{_engine.Overlay1?.Key ?? ""}\" />");

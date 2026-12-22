@@ -31,7 +31,7 @@ namespace Openmiks.Services
                         new XElement("overlay", new XAttribute("number", 4), engine.Overlay4?.Number ?? 0)
                     ),
                     new XElement("inputs",
-                        engine.Inputs.Select(inp => new XElement("input",
+                        engine.Inputs.Select(inp => WithFields(inp, new XElement("input",
                             new XAttribute("key", inp.Key),
                             new XAttribute("number", inp.Number),
                             new XAttribute("type", inp.Type.ToString()),
@@ -44,12 +44,18 @@ namespace Openmiks.Services
                             new XAttribute("headline", inp.Headline ?? ""),
                             new XAttribute("subtitle", inp.Subtitle ?? ""),
                             new XAttribute("vsFolder", inp.VirtualSet?.FolderPath ?? "")
-                        ))
+                        )))
                     )
                 )
             );
 
             doc.Save(filePath);
+        }
+
+        private static XElement WithFields(InputItem inp, XElement el)
+        {
+            PresetInputFields.Write(el, inp);
+            return el;
         }
 
         public static bool LoadPreset(string filePath, ProductionEngine engine, VMixConfiguration config)
@@ -70,7 +76,7 @@ namespace Openmiks.Services
                 {
                     config.FrameRate = root.Element("frameRate")!.Value;
                 }
-                if (double.TryParse(root.Element("masterVolume")?.Value, out double mVol))
+                if (double.TryParse(root.Element("masterVolume")?.Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double mVol))
                 {
                     engine.MasterVolume = mVol;
                 }
@@ -92,7 +98,7 @@ namespace Openmiks.Services
                             Title = el.Attribute("title")?.Value ?? "Input",
                             Headline = el.Attribute("headline")?.Value ?? "",
                             Subtitle = el.Attribute("subtitle")?.Value ?? "",
-                            Volume = double.TryParse(el.Attribute("volume")?.Value, out double v) ? v : 100,
+                            Volume = double.TryParse(el.Attribute("volume")?.Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double v) ? v : 100,
                             IsMuted = bool.TryParse(el.Attribute("muted")?.Value, out bool m) && m,
                             IsSolo = bool.TryParse(el.Attribute("solo")?.Value, out bool s) && s
                         };
@@ -121,6 +127,8 @@ namespace Openmiks.Services
                         {
                             item.VirtualSet = VirtualSet.LoadFromFolder(vsFolder);
                         }
+
+                        PresetInputFields.Read(el, item);
 
                         engine.Inputs.Add(item);
                     }

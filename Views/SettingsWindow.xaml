@@ -108,6 +108,12 @@
                             <ComboBoxItem Content="Direct3D 11 (Hardware Accelerated)"/>
                             <ComboBoxItem Content="Direct3D 9"/>
                         </ComboBox>
+
+                        <TextBlock Text="NDI OUTPUT" FontSize="12" FontWeight="Bold" Foreground="#60A5FA" Margin="0,8,0,8"/>
+                        <CheckBox x:Name="NdiEnabledCheck" Content="Send Program as an NDI source (video)" Foreground="#FFFFFF" Margin="0,0,0,8"/>
+                        <TextBlock Text="NDI source name:" Foreground="#AAAAAA" FontSize="11" Margin="0,0,0,4"/>
+                        <TextBox x:Name="NdiNameBox" Style="{StaticResource SetBox}" Margin="0,0,0,6"/>
+                        <TextBlock x:Name="NdiStatusText" Foreground="#94A3B8" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,12"/>
                     </StackPanel>
 
                     <!-- 2. RECORDING -->
@@ -162,17 +168,46 @@
                         </ComboBox>
 
                         <TextBlock Text="RTMP Server URL:" Foreground="#AAAAAA" FontSize="11" Margin="0,0,0,4"/>
-                        <TextBox x:Name="StreamUrlBox" Style="{StaticResource SetBox}" Text="rtmp://a.rtmp.youtube.com/live2" Margin="0,0,0,12"/>
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="StreamUrlBox" Style="{StaticResource SetBox}" Text="rtmps://a.rtmps.youtube.com:443/live2"/>
+                            <Button x:Name="TestConnectionBtn" Grid.Column="1" Content="Cek Koneksi" Margin="8,0,0,0" Padding="10,4"
+                                    Background="#2D2D32" Foreground="#FFFFFF" BorderBrush="#38383E" Click="TestConnection_Click"/>
+                        </Grid>
+                        <TextBlock x:Name="ConnectionResultText" Foreground="#AAAAAA" FontSize="11" TextWrapping="Wrap" Margin="0,-8,0,12" Visibility="Collapsed"/>
 
                         <TextBlock Text="Stream Key:" Foreground="#AAAAAA" FontSize="11" Margin="0,0,0,4"/>
-                        <TextBox x:Name="StreamKeyBox" Style="{StaticResource SetBox}" Margin="0,0,0,12"/>
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <!-- Hidden by default: the key is a password for the channel and screens get shared. -->
+                            <PasswordBox x:Name="StreamKeyPassword" Background="#161618" Foreground="#FFFFFF" BorderBrush="#38383E" Padding="6,4" FontSize="12"/>
+                            <TextBox x:Name="StreamKeyBox" Style="{StaticResource SetBox}" Visibility="Collapsed"/>
+                            <CheckBox x:Name="ShowKeyCheck" Grid.Column="1" Content="Tampilkan" Foreground="#AAAAAA" VerticalAlignment="Center" Margin="8,0,0,0"
+                                      Checked="ShowKey_Changed" Unchecked="ShowKey_Changed"/>
+                        </Grid>
 
                         <TextBlock Text="Streaming Bitrate:" Foreground="#AAAAAA" FontSize="11" Margin="0,0,0,4"/>
                         <ComboBox x:Name="StreamBitrateCombo" Style="{StaticResource SetCombo}" Margin="0,0,0,12">
-                            <ComboBoxItem Content="6000 kbps (1080p 60fps)"/>
-                            <ComboBoxItem Content="4500 kbps (1080p 30fps)"/>
-                            <ComboBoxItem Content="3000 kbps (720p 60fps)"/>
-                            <ComboBoxItem Content="2000 kbps (720p 30fps)"/>
+                            <ComboBoxItem Content="9000 kbps (1080p30 kualitas tinggi, upload min. 14 Mbps)"/>
+                            <ComboBoxItem Content="6000 kbps (1080p30 disarankan, upload min. 9 Mbps)"/>
+                            <ComboBoxItem Content="4500 kbps (720p30 disarankan, upload min. 7 Mbps)"/>
+                            <ComboBoxItem Content="3000 kbps (720p30 minimum YouTube, upload min. 5 Mbps)"/>
+                        </ComboBox>
+                        <TextBlock Text="Cek upload di speedtest.net dulu. Bitrate sebaiknya maks. 2/3 dari kecepatan upload. Resolusi diatur di tab Display." Foreground="#888888" FontSize="11" TextWrapping="Wrap" Margin="0,-8,0,12"/>
+
+                        <TextBlock Text="Encoder Video:" Foreground="#AAAAAA" FontSize="11" Margin="0,0,0,4"/>
+                        <ComboBox x:Name="EncoderCombo" Style="{StaticResource SetCombo}" Margin="0,0,0,12">
+                            <ComboBoxItem Content="Otomatis (GPU jika tersedia, jika tidak CPU)" Tag="auto"/>
+                            <ComboBoxItem Content="x264 (CPU)" Tag="x264"/>
+                            <ComboBoxItem Content="Intel QuickSync (GPU)" Tag="qsv"/>
+                            <ComboBoxItem Content="NVIDIA NVENC (GPU)" Tag="nvenc"/>
+                            <ComboBoxItem Content="AMD AMF (GPU)" Tag="amf"/>
                         </ComboBox>
                     </StackPanel>
 
@@ -214,6 +249,8 @@
                             <ComboBoxItem Content="44100 Hz (CD Quality)"/>
                         </ComboBox>
 
+                        <CheckBox x:Name="DesktopAudioCheck" Content="Kirim suara desktop ke stream/rekaman (video &amp; musik yang diputar di Program)" IsChecked="True" Foreground="#FFFFFF" Margin="0,4,0,4"/>
+                        <TextBlock Text="Tutup/mute tab YouTube Studio atau aplikasi lain yang bersuara saat live: suara desktop ikut terkirim (bisa gema)." Foreground="#F59E0B" FontSize="11" TextWrapping="Wrap" Margin="20,0,0,8"/>
                         <CheckBox x:Name="AutoAudioMixingCheck" Content="Automatically mix audio when transitioning (vMix AutoMix)" IsChecked="True" Foreground="#FFFFFF" Margin="0,4,0,0"/>
                     </StackPanel>
 

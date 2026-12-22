@@ -17,29 +17,76 @@ namespace Openmiks.Services
         // Standard VISCA over IP uses UDP port 52381 (Sony / Panasonic / PTZOptics)
         public const int DefaultViscaPort = 52381;
 
-        public static async Task SendViscaCommandAsync(string ip, byte[] command, int port = DefaultViscaPort)
+        private static int _sequence;
+
+        // "192.168.1.10" (Sony VISCA over IP, UDP 52381), "192.168.1.10:1259" (raw VISCA over
+        // UDP, e.g. PTZOptics) or "tcp://192.168.1.10:5678" (raw VISCA over TCP).
+        public readonly record struct PtzTarget(string Host, int Port, bool Tcp, bool SonyHeader);
+
+        public static PtzTarget ParseAddress(string address, int defaultPort = DefaultViscaPort)
         {
-            if (string.IsNullOrWhiteSpace(ip)) return;
+            string a = address.Trim();
+            bool tcp = a.StartsWith("tcp://", StringComparison.OrdinalIgnoreCase);
+            if (tcp) a = a[6..];
+            else if (a.StartsWith("udp://", StringComparison.OrdinalIgnoreCase)) a = a[6..];
+            int port = tcp ? 5678 : defaultPort;
+            int colon = a.LastIndexOf(':');
+            if (colon > 0 && int.TryParse(a[(colon + 1)..], out int p) && p is > 0 and < 65536)
+            {
+                port = p;
+                a = a[..colon];
+            }
+            return new PtzTarget(a, port, tcp, SonyHeader: !tcp && port == DefaultViscaPort);
+        }
+
+        // Sony's VISCA-over-IP framing: 01 00 | payload length (2) | sequence (4) | payload.
+        // The camera expects the sequence number to change; a repeated one may be ignored.
+        public static byte[] BuildPacket(byte[] command, bool sonyHeader, uint sequence)
+        {
+            if (!sonyHeader) return command;
+            byte[] packet = new byte[8 + command.Length];
+            packet[0] = 0x01;
+            packet[1] = 0x00;
+            packet[2] = (byte)(command.Length >> 8);
+            packet[3] = (byte)(command.Length & 0xFF);
+            packet[4] = (byte)(sequence >> 24);
+            packet[5] = (byte)(sequence >> 16);
+            packet[6] = (byte)(sequence >> 8);
+            packet[7] = (byte)sequence;
+            Buffer.BlockCopy(command, 0, packet, 8, command.Length);
+            return packet;
+        }
+
+        public static async Task SendViscaCommandAsync(string address, byte[] command, int port = DefaultViscaPort)
+        {
+            if (string.IsNullOrWhiteSpace(address)) return;
 
             try
             {
-                using var udp = new UdpClient();
-                // Standard VISCA over IP header: 01 00 00 (payload length) 00 00 00 01 + command
-                byte[] packet = new byte[8 + command.Length];
-                packet[0] = 0x01; // VISCA command
-                packet[1] = 0x00;
-                packet[2] = (byte)(command.Length >> 8);
-                packet[3] = (byte)(command.Length & 0xFF);
-                packet[7] = 0x01; // sequence
-                Buffer.BlockCopy(command, 0, packet, 8, command.Length);
-
-                await udp.SendAsync(packet, packet.Length, ip, port);
+                var target = ParseAddress(address, port);
+                byte[] packet = BuildPacket(command, target.SonyHeader, (uint)Interlocked.Increment(ref _sequence));
+                if (target.Tcp)
+                {
+                    using var tcp = new TcpClient();
+                    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                    await tcp.ConnectAsync(target.Host, target.Port, cts.Token);
+                    await tcp.GetStream().WriteAsync(packet, cts.Token);
+                }
+                else
+                {
+                    using var udp = new UdpClient();
+                    await udp.SendAsync(packet, packet.Length, target.Host, target.Port);
+                }
+                LastError = string.Empty;
             }
             catch (Exception ex)
             {
+                LastError = ex.Message;
                 System.Diagnostics.Debug.WriteLine($"VISCA command error: {ex.Message}");
             }
         }
+
+        public static string LastError { get; private set; } = string.Empty;
 
         // VISCA: Pan/Tilt Drive (81 01 06 01 pan_speed tilt_speed pan_dir tilt_dir FF)
         public static Task PanTiltAsync(string ip, int panSpeed, int tiltSpeed, int panDir, int tiltDir, int port = DefaultViscaPort)

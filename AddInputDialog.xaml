@@ -86,7 +86,7 @@
                     <StackPanel x:Name="VideoPanel" Visibility="Visible">
                         <TextBlock Text="VIDEO INPUT" FontSize="14" FontWeight="Black" Foreground="#00E676" Margin="0,0,0,16"/>
 
-                        <TextBlock Text="Video File Path (MP4, AVI, MKV, WMV, MOV):" Foreground="#AAAAAA" FontSize="11" Margin="0,0,0,4"/>
+                        <TextBlock Text="Video file (MP4, AVI, MKV, WMV, MOV) or stream URL (srt://, rtmp://, rtsp://, udp://, http://...m3u8):" Foreground="#AAAAAA" FontSize="11" Margin="0,0,0,4" TextWrapping="Wrap"/>
                         <Grid Margin="0,0,0,12">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>

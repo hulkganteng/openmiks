@@ -179,6 +179,20 @@ namespace Openmiks
             }
         }
 
+        // "srt://0.0.0.0:9000?mode=listener" -> "SRT 0.0.0.0:9000"
+        private static string StreamTitle(string url)
+        {
+            try
+            {
+                var u = new Uri(url.Trim());
+                return $"{u.Scheme.ToUpperInvariant()} {u.Host}{(u.IsDefaultPort || u.Port < 0 ? "" : ":" + u.Port)}";
+            }
+            catch
+            {
+                return "Stream";
+            }
+        }
+
         private void BrowseVideo_Click(object sender, RoutedEventArgs e)
         {
             var dlg = new Microsoft.Win32.OpenFileDialog
@@ -322,7 +336,9 @@ namespace Openmiks
                 case "Video":
                     item.Type = InputType.Video;
                     item.FilePath = VideoPathBox.Text.Trim();
-                    item.Title = string.IsNullOrEmpty(item.FilePath) ? $"Video {_nextNumber}" : Path.GetFileNameWithoutExtension(item.FilePath);
+                    item.Title = string.IsNullOrEmpty(item.FilePath) ? $"Video {_nextNumber}"
+                        : Services.FfmpegVideoPlayer.IsNetworkUrl(item.FilePath) ? StreamTitle(item.FilePath)
+                        : Path.GetFileNameWithoutExtension(item.FilePath);
                     item.IsLoop = VideoLoopCheck.IsChecked == true;
                     item.Category = InputCategory.Blue;
                     item.AudioLevelL = 0.75;
