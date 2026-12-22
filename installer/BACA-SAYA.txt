@@ -1,0 +1,22 @@
+Openmiks - software live production switcher untuk Windows
+
+CARA MENCOBA
+1. Pasang lewat installer Openmiks-Setup, atau ekstrak versi zip ke satu folder.
+2. Jalankan Openmiks.exe. Tidak perlu memasang .NET, runtime sudah ikut di dalam exe.
+   Jika muncul peringatan Windows SmartScreen, klik "More info" lalu "Run anyway"
+   (exe ini belum ditandatangani secara digital).
+
+FFMPEG (WAJIB untuk video, kamera, rekam, dan stream)
+Openmiks memakai ffmpeg. Pasang salah satu cara berikut:
+  - winget install Gyan.FFmpeg        (lalu tutup dan buka lagi Openmiks)
+  - atau salin ffmpeg.exe ke folder yang sama dengan Openmiks.exe
+Tanpa ffmpeg, aplikasi tetap terbuka (color bars, clock, title), tetapi input
+video/kamera, recording, dan streaming tidak berjalan.
+
+KEBUTUHAN
+- Windows 10/11 64-bit
+- Disarankan CPU 8 core untuk 4 input video sekaligus sambil merekam.
+- Encoder hardware (NVENC/QSV/AMF) dipakai otomatis jika tersedia.
+
+WEB CONTROLLER
+Saat aplikasi berjalan: http://localhost:8088/controller

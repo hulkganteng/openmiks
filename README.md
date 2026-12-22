@@ -115,3 +115,10 @@ dotnet build -c Release
 ```
 File binary executable:
 `bin\Release\net10.0-windows\Openmiks.exe`
+
+### 4. Membuat Installer (Setup.exe)
+Butuh [Inno Setup](https://jrsoftware.org/isinfo.php) (`scoop install extras/inno-setup` atau `winget install JRSoftware.InnoSetup`).
+```powershell
+powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1 -Version 0.1.0
+```
+Hasilnya `artifacts\Openmiks-Setup-0.1.0-x64.exe`: exe self-contained (tanpa perlu .NET), shortcut Start Menu/desktop, dan uninstaller. Untuk rilis baru, naikkan `-Version` lalu unggah file itu ke GitHub Releases. Jangan ubah `AppId` di `installer\Openmiks.iss`, karena dari situ installer baru mengenali instalasi lama dan memperbaruinya.
